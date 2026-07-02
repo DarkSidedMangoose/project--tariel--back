@@ -291,7 +291,7 @@ namespace ASP.MongoDb.API.Controllers
                 status = true,
                 taskAttachedData = [],
                 lawyerId = request.thirdArgument,
-                statusIdentifier = "დამატებული",
+                statusIdentifier = "მიმდინარე",
                 timeSpan = DateTime.UtcNow,
                 dataLogs = new List<Tasks.TaskLogEntry>
     {
