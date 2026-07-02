@@ -34,7 +34,7 @@
                 cleanPath.Contains(":") ||
                 cleanPath.Contains("\\"))
             {
-                throw new ArgumentException("არასწორი ფაილის გზა.");
+                throw new ArgumentException("არასწორი ფაილის მისამართი.");
             }
 
             return Path.Combine(_basePath, cleanPath);

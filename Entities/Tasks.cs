@@ -1,5 +1,6 @@
 ﻿using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
+using System.ComponentModel.DataAnnotations;
 
 namespace ASP.MongoDb.API.Entities
 {
@@ -10,11 +11,16 @@ namespace ASP.MongoDb.API.Entities
 
         public string? id { get; set; }
 
-
+        
         public string? workingCode { get; set; }
+       
         public string? convicted { get; set; }
         public DateTime? timeSpan { get; set; }
+
+        
         public string? registerDate { get; set; }
+
+       
         public string? lawyer { get; set; }
 
         public bool? status { get; set; }
@@ -43,9 +49,13 @@ namespace ASP.MongoDb.API.Entities
     public class TaskAttachedData
     {
         public DateTime timeSpan { get; set; }
-        public string type { get; set; }
-        public string url { get; set; }
-        public string fileName { get; set; }
+        public string? identifyType { get; set; }
+        public string? iconColor { get; set; }
+        public string date { get; set; }
+        public string? size { get; set; }
+        public string? type { get; set; }
+        public string? url { get; set; }
+        public string? name { get; set; }
 
     }
     }

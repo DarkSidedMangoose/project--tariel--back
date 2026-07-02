@@ -9,6 +9,7 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using static ASP.MongoDb.API.Entities.Tasks;
@@ -337,15 +338,32 @@ namespace ASP.MongoDb.API.Controllers
             if (file == null || file.Length == 0 || string.IsNullOrEmpty(id))
                 return BadRequest("No file uploaded.");
 
-            string subFolder = (file.ContentType.StartsWith("image") || file.ContentType.StartsWith("video")) ? "image-videos"
+            string subFolder = file.ContentType.StartsWith("image") ? "image" : file.ContentType.StartsWith("video") ? "video"
                              : (file.ContentType == "application/msword" ||
-                                file.ContentType == "application/vnd.openxmlformats-officedocument.wordprocessingml.document") ? "words"
-                             : "others";
+                                file.ContentType == "application/vnd.openxmlformats-officedocument.wordprocessingml.document") ? "word"
+                             : 
+       file.ContentType == "application/pdf" ? "pdf" : "others" ;
 
             var targetFolder = _fileService.GetTargetFolder(subFolder);
             var uniqueFileName = $"{Guid.NewGuid()}{Path.GetExtension(file.FileName)}";
             var filePath = Path.Combine(targetFolder, uniqueFileName);
+            var sizeInBytes = file.Length;
+            var sizeInKb = Math.Round(sizeInBytes / 1024.0, 2);
+            var sizeInMb = Math.Round(sizeInBytes / (1024.0 * 1024.0), 2);
+            var sizeInGb = Math.Round(sizeInBytes / (1024.0 * 1024.0 * 1024.0), 2);
 
+            string wholeSize;
+
+            if (sizeInBytes < 1024)
+                wholeSize = $"{sizeInBytes} B";
+            else if (sizeInKb < 1024)
+                wholeSize = $"{sizeInKb:F2} KB";
+            else if (sizeInMb < 1024)
+                wholeSize = $"{sizeInMb:F2} MB";
+            else
+                wholeSize = $"{sizeInGb:F2} GB";
+            var inGeorgiaType = subFolder == "video" ? "ვიდეო" : subFolder == "image" ? "სურათი" : "დოკუმენტი";
+            var iconColor = inGeorgiaType == "ვიდეო" ? "bg-purple-100 text-purple-600" : inGeorgiaType == "სურათი" ? "bg-teal-100 text-teal-600" : "bg-yellow-100 text-yellow-600";
             var currentTask = await _tasksRepository.GetByIdAsync(id);
             if (currentTask == null)
                 return BadRequest("We can't find that task");
@@ -360,12 +378,23 @@ namespace ASP.MongoDb.API.Controllers
                 return StatusCode(500, $"File save failed: {ex.Message}");
             }
 
+            var georgiaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Georgian Standard Time");
+            var georgiaTime = TimeZoneInfo.ConvertTime(DateTime.Now, georgiaTimeZone);
+
+            // ქართული თარიღის ფორმატი: "dddd, dd MMMM yyyy"
+            var georgiaDateString = georgiaTime.ToString("dd MMMM yyyy", new CultureInfo("ka-GE"));
+
             var attachmentData = new TaskAttachedData
             {
+
                 timeSpan = DateTime.UtcNow,
-                type = subFolder,
+                type = inGeorgiaType,
                 url = Path.Combine(subFolder, uniqueFileName).Replace("\\", "/"),
-                fileName = file.FileName
+                name = file.FileName,
+                identifyType = subFolder,
+                size = wholeSize,
+                date = georgiaDateString,
+                iconColor = iconColor
             };
 
             currentTask.taskAttachedData.Add(attachmentData);
@@ -378,9 +407,8 @@ namespace ASP.MongoDb.API.Controllers
             if (userInfo == null)
                 return Unauthorized("User information not found");
 
-                var georgiaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Georgian Standard Time");
-                var georgiaTime = TimeZoneInfo.ConvertTime(DateTime.Now, georgiaTimeZone);
-                currentTask.dataLogs ??= new List<Tasks.TaskLogEntry>();
+           
+            currentTask.dataLogs ??= new List<Tasks.TaskLogEntry>();
             currentTask.dataLogs.Add(new Tasks.TaskLogEntry
             {
                 level = userInfo.level,
@@ -479,7 +507,7 @@ namespace ASP.MongoDb.API.Controllers
                 description = "დოკუმენტის ან ფოტო/ვიდეო-ს წაშლა", // corrected description
                 receiverName = "",
                 receiverId = "",
-                comment = $"{userInfo.fullname}-მა წაშალა {attachmentToDelete.fileName}", // ✅ use saved reference
+                comment = $"{userInfo.fullname}-მა წაშალა {attachmentToDelete.name}", // ✅ use saved reference
                 imgUrl = userInfo.imgUrl
             });
 
@@ -487,7 +515,7 @@ namespace ASP.MongoDb.API.Controllers
 
             return Ok(new
             {
-                message = "Document removed successfully",
+                message = "Document removed successfully",                             
                 fileDeletedSuccessfully = fileDeleted,
                 remainingAttachments = task.taskAttachedData
             });
