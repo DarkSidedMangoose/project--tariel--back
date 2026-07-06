@@ -1,5 +1,6 @@
 using ASP.MongoDb.API.Middleware;
 using ASP.MongoDb.API.Repository;
+using ASP.MongoDb.API.Security.Permissions;
 using ASP.MongoDb.API.Services;
 using ASP.MongoDb.API.Settings;
 using ASP.MongoDb.API.SignalIR;
@@ -38,6 +39,8 @@ builder.Services.Configure<FormOptions>(options =>
 
 // Register Repositories and Other Services
 builder.Services.AddScoped<LoginAttemptService>();
+builder.Services.AddScoped<LogService>();
+builder.Services.AddScoped<UserRoles>();
 builder.Services.AddScoped<IFileService, FileService>();
 builder.Services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
 builder.Services.AddScoped<IGenerateFilesRepository, GenerateFilesRepository>();
@@ -46,6 +49,7 @@ builder.Services.AddScoped<ITasksRepository, TasksRepository>();
 builder.Services.AddScoped<ICalendarRepository, CalendarRepository>();
 builder.Services.AddScoped<IStructureOfSystemRepository, StructureOfSystemRepository>();
 builder.Services.AddScoped<IDataOfStructureRepository, DataOfStuctureRepository>();
+builder.Services.AddScoped<IServerLogsRepository, ServerLogsRepository>();
 
 
 // Add RedisExample Service
@@ -97,10 +101,12 @@ app.UseCors("AllowFrontend");
 app.UseSession();  // Add session middleware
 app.UseHttpsRedirection();
 app.UseMiddleware<SessionAuthorizationMiddleware>(); // Custom session authorization middleware
+app.UseMiddleware<LoggingMiddleware>();
 
 // Map Controllers and Hubs
 app.MapControllers();
 app.MapHub<NotificationHub>("/notificationHub");
+app.MapHub<LogHub>("/logHub");
 
 // Enable Swagger in Development
 if (app.Environment.IsDevelopment())

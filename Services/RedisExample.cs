@@ -40,7 +40,18 @@ namespace ASP.MongoDb.API.Services
             return await _cache.GetStringAsync($"session:{sessionToken}"); 
 
         }
-        
+
+        public async Task RemoveSessionAsync(string sessionToken)
+        {
+            if (string.IsNullOrEmpty(sessionToken))
+                throw new ArgumentNullException(nameof(sessionToken));
+
+            // თუ შენ sessionToken-ს ინახავ "session:{token}" ფორმატით,
+            // მაშინ აქაც იგივე key უნდა გამოიყენო
+            await _cache.RemoveAsync($"session:{sessionToken}");
+            Console.WriteLine($"Session removed for token {sessionToken}");
+        }
+
     }
 
 }

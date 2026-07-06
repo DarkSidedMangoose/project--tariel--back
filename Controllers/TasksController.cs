@@ -11,6 +11,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Tasks;
 using static ASP.MongoDb.API.Entities.Tasks;
 
@@ -163,7 +165,8 @@ namespace ASP.MongoDb.API.Controllers
                 t.registerDate,
                 t.lawyer,
                 t.dataLogs,
-                t.statusIdentifier
+                t.statusIdentifier,
+                t.lawyerId
             });
 
             return Ok(results);
@@ -179,6 +182,9 @@ namespace ASP.MongoDb.API.Controllers
                 return BadRequest("Task request cannot be null");
 
 
+            
+
+            
             try
             {
                 var georgiaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Georgian Standard Time");
@@ -196,6 +202,25 @@ namespace ASP.MongoDb.API.Controllers
                 if (string.IsNullOrEmpty(userId))
                     return Unauthorized("User ID not found in session");
 
+                if (userId != taskById.lawyerId)
+
+
+                {
+                    var sessionToken = HttpContext.Request.Cookies["session-token"];
+                    var hashedSessionToken = TokenHelper.HashedThings(sessionToken);
+                    await _redisExample.RemoveSessionAsync($"session:{hashedSessionToken}");
+
+                    HttpContext.Session.Remove("session-token");
+                    Response.Cookies.Append("session-token", "", new CookieOptions
+                    {
+                        Expires = DateTime.UtcNow.AddDays(-1),
+                        HttpOnly = true,
+                        Secure = true,
+                        SameSite = SameSiteMode.Strict
+                    });
+
+                    return BadRequest("unauthorized access try");
+                }
 
                 var lawyerUser = await _userRepository.GetByIdAsync(taskById.lawyerId);
                 lawyerUser.amountOfOnGoingTasks -= 1;
@@ -224,6 +249,13 @@ namespace ASP.MongoDb.API.Controllers
                 return BadRequest("Task request cannot be null");
 
 
+
+
+           
+
+
+            
+
             try
             {
                 var georgiaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Georgian Standard Time");
@@ -237,11 +269,34 @@ namespace ASP.MongoDb.API.Controllers
                     return NotFound($"Task with ID {taskId} not found");
 
                 var userId = await getUserIdViaSessionToken();
+                   
+
 
                 if (string.IsNullOrEmpty(userId))
                     return Unauthorized("User ID not found in session");
 
 
+                if(userId != taskById.lawyerId)
+                
+
+                    {
+                    var sessionToken = HttpContext.Request.Cookies["session-token"];
+                    var hashedSessionToken = TokenHelper.HashedThings(sessionToken);
+                    await _redisExample.RemoveSessionAsync($"session:{hashedSessionToken}");
+
+                        HttpContext.Session.Remove("session-token");
+                        Response.Cookies.Append("session-token", "", new CookieOptions
+                        {
+                            Expires = DateTime.UtcNow.AddDays(-1),
+                            HttpOnly = true,
+                            Secure = true,
+                            SameSite = SameSiteMode.Strict
+                        });
+
+                        return BadRequest("unauthorized access try");
+                    }
+
+                
 
                 taskById.status = true;
                 taskById.timeSpan = DateTime.UtcNow;
@@ -565,7 +620,8 @@ namespace ASP.MongoDb.API.Controllers
                 t.lawyer,
                 t.registerDate,
                 t.dataLogs,
-                t.statusIdentifier
+                t.statusIdentifier,
+                t.lawyerId
             });
 
             return Ok(results);
@@ -589,24 +645,45 @@ namespace ASP.MongoDb.API.Controllers
         public async Task<string?> getUserIdViaSessionToken()
         {
             var sessionToken = Request.Cookies["session-token"];
+
+            var hashedToken = TokenHelper.HashedThings(sessionToken);
+
             if (string.IsNullOrEmpty(sessionToken))
                 return null;
 
-            return await _redisExample.GetUserIdBySessionToken(sessionToken);
+            return await _redisExample.GetUserIdBySessionToken(hashedToken);
         }
 
         /// აბრუნებს ავტორიზებული მომხმარებლის სრულ ინფორმაციას
         public async Task<Users?> GetValidUserAsync()
         {
             var sessionToken = Request.Cookies["session-token"];
+
+
+
             if (string.IsNullOrEmpty(sessionToken))
                 return null;
+            
+            var hashedToken = TokenHelper.HashedThings(sessionToken);
 
-            var userId = await _redisExample.GetUserIdBySessionToken(sessionToken);
+            var userId = await _redisExample.GetUserIdBySessionToken(hashedToken);
             if (string.IsNullOrEmpty(userId))
                 return null;
 
             return await _userRepository.GetByIdAsync(userId);
+        }
+
+        public static class TokenHelper
+        {
+            public static string HashedThings(string sessionToken)
+            {
+                if (string.IsNullOrEmpty(sessionToken))
+                    throw new ArgumentNullException(nameof(sessionToken));
+
+                using var sha = SHA256.Create();
+                var hashBytes = sha.ComputeHash(Encoding.UTF8.GetBytes(sessionToken));
+                return Convert.ToBase64String(hashBytes);
+            }
         }
     }
 }

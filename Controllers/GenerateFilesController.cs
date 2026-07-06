@@ -178,64 +178,69 @@ namespace ASP.MongoDb.API.Controllers
         {
             try
             {
-                var fileName = string.IsNullOrWhiteSpace(response.templateName) ? "output.docx" : response.templateName + ".docx";
-                var fileDirectory = Path.Combine(Directory.GetCurrentDirectory(), "GeneratedFiles");
-                Directory.CreateDirectory(fileDirectory);
-                var filePath = Path.Combine(fileDirectory, fileName);
+                // Sanitize templateName → მხოლოდ ალფანუმერიკული, _, -
+                var safeName = Regex.Replace(response.templateName ?? "output", @"[^a-zA-Z0-9_\-]", "");
+                if (string.IsNullOrWhiteSpace(safeName))
+                    safeName = "output";
 
-                using (var wordDoc = WordprocessingDocument.Create(filePath, WordprocessingDocumentType.Document))
+                var fileName = safeName + ".docx";
+
+                using (var memStream = new MemoryStream())
                 {
-                    var mainPart = wordDoc.AddMainDocumentPart();
-                    mainPart.Document = new Document(new Body());
-
-                    if (response.templateState != null)
+                    using (var wordDoc = WordprocessingDocument.Create(memStream, WordprocessingDocumentType.Document, true))
                     {
-                        foreach (var templateStateObj in response.templateState)
+                        var mainPart = wordDoc.AddMainDocumentPart();
+                        mainPart.Document = new Document(new Body());
+
+                        if (response.templateState != null)
                         {
-                            if (templateStateObj.children != null)
+                            foreach (var templateStateObj in response.templateState)
                             {
-                                foreach (var child in templateStateObj.children)
+                                if (templateStateObj.children != null)
                                 {
-                                    if(child.textArea[0].type == "questionary")
+                                    foreach (var child in templateStateObj.children)
                                     {
-                                       foreach(var questionaryChild in child.textArea)
+                                        if (child.textArea != null && child.textArea.Any() && child.textArea[0].type == "questionary")
                                         {
-                                            foreach(var contextInner in questionaryChild.questionInnerValueChildren.context)
+                                            foreach (var questionaryChild in child.textArea)
                                             {
-                                                if(contextInner.questionAnswer == questionaryChild.questionInnerValueChildren.choosedAnswer)
+                                                if (questionaryChild.questionInnerValueChildren?.context != null)
                                                 {
-                                                    foreach(var choosedContextInner in contextInner.answeredQuestionInner)
+                                                    foreach (var contextInner in questionaryChild.questionInnerValueChildren.context)
                                                     {
-                                                        var paragraph = BuildParagraph(choosedContextInner);
-                                                        mainPart.Document.Body.Append(paragraph);
+                                                        if (contextInner.questionAnswer == questionaryChild.questionInnerValueChildren.choosedAnswer)
+                                                        {
+                                                            foreach (var choosedContextInner in contextInner.answeredQuestionInner)
+                                                            {
+                                                                var paragraph = BuildParagraph(choosedContextInner);
+                                                                mainPart.Document.Body.Append(paragraph);
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
-
-                                    }
-                                    else
-                                    {
-
-                                        var paragraph = BuildParagraph(child);
-                                    mainPart.Document.Body.Append(paragraph);
+                                        else
+                                        {
+                                            var paragraph = BuildParagraph(child);
+                                            mainPart.Document.Body.Append(paragraph);
+                                        }
                                     }
                                 }
                             }
                         }
+
+                        mainPart.Document.Save();
                     }
 
-                    mainPart.Document.Save();
-                }
+                    // Reset stream position
+                    memStream.Position = 0;
 
-                var fileBytes = System.IO.File.ReadAllBytes(filePath);
-                return File(fileBytes,
-                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                            fileName);
-            }
-            catch (IOException ioEx)
-            {
-                return StatusCode(StatusCodes.Status500InternalServerError, $"File access error: {ioEx.Message}");
+                    // Return file directly for download
+                    return File(memStream.ToArray(),
+                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                fileName);
+                }
             }
             catch (Exception ex)
             {

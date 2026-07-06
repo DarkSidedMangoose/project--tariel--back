@@ -1,6 +1,7 @@
 ﻿using ASP.MongoDb.API.Entities;
 using ASP.MongoDb.API.Models;
 using ASP.MongoDb.API.Repository;
+using ASP.MongoDb.API.Security.Permissions;
 using ASP.MongoDb.API.Services;
 using DocumentFormat.OpenXml.Office2010.Excel;
 using Microsoft.AspNetCore.Authorization;
@@ -9,6 +10,7 @@ using Microsoft.AspNetCore.Mvc;
 using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Security.Policy;
+using static ASP.MongoDb.API.Controllers.TasksController;
 using static ASP.MongoDb.API.Entities.Tasks;
 
 namespace ASP.MongoDb.API.Controllers
@@ -21,13 +23,15 @@ namespace ASP.MongoDb.API.Controllers
         private readonly RedisExample _redisExample;
         private readonly IUserRepository _repository;
         private readonly IFileService _fileService;
+        private readonly UserRoles _userRoles;
 
 
-        public UsersController(IUserRepository userRepository, RedisExample redisExample, IFileService fileService)
+        public UsersController(IUserRepository userRepository, RedisExample redisExample, IFileService fileService, UserRoles userRoles)
         {
             _repository = userRepository;
             _redisExample = redisExample;
             _fileService = fileService;
+            _userRoles = userRoles;
         }
 
         [HttpGet]
@@ -52,11 +56,12 @@ namespace ASP.MongoDb.API.Controllers
 
             if (sessionToken == null)
             {
-                Console.WriteLine("i am here");
                 return NotFound("Session token is missing");
             }
 
-            var userId = await _redisExample.GetUserIdBySessionToken(sessionToken);
+            var hashedToken = TokenHelper.HashedThings(sessionToken);
+
+            var userId = await _redisExample.GetUserIdBySessionToken(hashedToken);
 
             if (userId != null)
             {
@@ -76,6 +81,9 @@ namespace ASP.MongoDb.API.Controllers
         [HttpPost("editUser")]
         public async Task<IActionResult> EditUserData([FromForm] Users user)
         {
+            var (userId, permissionResult) = await CheckAdminPermission();
+            if (permissionResult != null) return permissionResult;
+
             if (user == null)
                 return NotFound("No user data provided.");
 
@@ -126,7 +134,10 @@ namespace ASP.MongoDb.API.Controllers
             if (!string.IsNullOrEmpty(user.passwordHash))
             {
                 currentUser.passwordHash = BCrypt.Net.BCrypt.HashPassword(user.passwordHash);
+                Console.WriteLine($"password is {currentUser.passwordHash}");
             }
+            Console.WriteLine($"password is {currentUser.passwordHash}");
+
 
             currentUser.status = user.status;
 
@@ -162,9 +173,9 @@ namespace ASP.MongoDb.API.Controllers
                 return NotFound("Token is Expired");
             }
 
+            var hashedToken = TokenHelper.HashedThings(sessionToken);
 
-
-            var userId = await _redisExample.GetUserIdBySessionToken(sessionToken);
+            var userId = await _redisExample.GetUserIdBySessionToken(hashedToken);
             if (string.IsNullOrEmpty(userId))
             {
                 return NotFound("there is finding user in redis via token problem");
@@ -176,8 +187,8 @@ namespace ASP.MongoDb.API.Controllers
                 return NotFound("in database that user doesnt exist");
             }
 
-            if (userInfo.imgUrl != null)
-            {
+            //if (userInfo.imgUrl != null)
+            //{
 
                 var filePath = _fileService.GetFullFilePath(userInfo.imgUrl);
                 var userData = new
@@ -195,24 +206,24 @@ namespace ASP.MongoDb.API.Controllers
                 };
             return Ok(userData);
 
-            }
-            else {
-                var userData = new
-                {
-                    imgUrl = userInfo.imgUrl,
-                    fullname = userInfo.fullname,
-                    userId = userInfo.userId,
-                    phone = userInfo.phone,
-                    email = userInfo.email,
-                    dateOfBirth = userInfo.dateOfBirth,
-                    rating = userInfo.rating,
-                    amountOfFinishedTasks = userInfo.amountOfFinishedTasks,
-                    amountOfOnGoingTasks = userInfo.amountOfOnGoingTasks,
+            //}
+            //else {
+            //    var userData = new
+            //    {
+            //        imgUrl = userInfo.imgUrl,
+            //        fullname = userInfo.fullname,
+            //        userId = userInfo.userId,
+            //        phone = userInfo.phone,
+            //        email = userInfo.email,
+            //        dateOfBirth = userInfo.dateOfBirth,
+            //        rating = userInfo.rating,
+            //        amountOfFinishedTasks = userInfo.amountOfFinishedTasks,
+            //        amountOfOnGoingTasks = userInfo.amountOfOnGoingTasks,
 
-                };
+            //    };
 
-            return Ok(userData);
-            }
+            //return Ok(userData);
+            //}
 
 
 
@@ -260,7 +271,8 @@ namespace ASP.MongoDb.API.Controllers
             {
                 return NotFound("Token is expired");
             }
-            var userId = await _redisExample.GetUserIdBySessionToken(sessionToken);
+            var hashedToken = TokenHelper.HashedThings(sessionToken);
+            var userId = await _redisExample.GetUserIdBySessionToken(hashedToken);
 
             if (string.IsNullOrEmpty(userId))
             {
@@ -284,7 +296,8 @@ namespace ASP.MongoDb.API.Controllers
                 userInfo.id,
                 userInfo.fullname,
                 userInfo.level,
-                userInfo.imgUrl
+                userInfo.imgUrl,
+                userInfo.role
             };
             return Ok(desireInfo);
 
@@ -299,16 +312,19 @@ namespace ASP.MongoDb.API.Controllers
         [HttpPost("addUsers")]
         public async Task<IActionResult> Create([FromForm] Users user)
         {
-            Console.WriteLine(user.passwordHash); 
-
+            var (userId, permissionResult) = await CheckAdminPermission();
+            if (permissionResult != null) return permissionResult;
             //Hash the plain text password using BCrypt
+            if(string.IsNullOrEmpty(user.passwordHash))
+            {
+                user.passwordHash = BCrypt.Net.BCrypt.HashPassword("Sarancha1#");
+            }else
+            {
             user.passwordHash = BCrypt.Net.BCrypt.HashPassword(user.passwordHash);
 
-            if (user == null )
-            {
-                return BadRequest("something is wrong");
             }
 
+           
             if (user.file != null && user.file.Length > 0 && user.file.ContentType.StartsWith("image"))
             {
                 string subFolder = "userImages";
@@ -335,6 +351,7 @@ namespace ASP.MongoDb.API.Controllers
             user.position = "ადვოკატი";
             user.level = 1;
             user.status = "აქტიური";
+            user.role = "guest";
             
 
 
@@ -343,32 +360,21 @@ namespace ASP.MongoDb.API.Controllers
 
             
         }
-        [HttpPut("{id}")]
-
-        public async Task<IActionResult> Update(string id, Users user)
-        {
-            var exactUser = await _repository.GetByIdAsync(id);
-            if (exactUser == null)
-            {
-                return BadRequest("there is not such an user");
-            }
-            exactUser.username = user.username;
-            exactUser.role = user.role;
-            exactUser.level = user.level;
-            exactUser.passwordHash = BCrypt.Net.BCrypt.HashPassword(user.passwordHash);
-
-            await _repository.UpdateAsync(id, exactUser);
-            return Ok(exactUser);
-        }
-        [HttpDelete("{id}")]
+      
+        [HttpDelete("DelUser{id}")]
         public async Task<IActionResult> Delete(string id)
         {
+            var (userId, permissionResult) = await CheckAdminPermission();
+            if (permissionResult != null) return permissionResult;
             await _repository.DeleteAsync(id);
             return Ok(new { success = true, message = "deleted" });
         }
         [HttpGet("AllUsersDesiredData")]
         public async Task <IActionResult> GetDataForConfigurations()
         {
+            var (userId, permissionResult) = await CheckAdminPermission();
+            if (permissionResult != null) return permissionResult;
+
             var users = await _repository.GetAllAsync();
             
 
@@ -386,7 +392,8 @@ namespace ASP.MongoDb.API.Controllers
         [HttpGet("getFilteredUsers")]
         public async Task<IActionResult> GetFilteredUsers([FromQuery] GetData filterData)
         {
-            Console.WriteLine(filterData.searchData);
+            var (userId, permissionResult) = await CheckAdminPermission();
+            if (permissionResult != null) return permissionResult;
             if (filterData == null)
                 return BadRequest();
 
@@ -426,7 +433,39 @@ namespace ASP.MongoDb.API.Controllers
             public string? image { get; set; }
         }
 
-       
+        private async Task<(string? userId, IActionResult? result)> CheckAdminPermission()
+        {
+            var sessionToken = Request.Cookies["session-token"];
+            if (string.IsNullOrEmpty(sessionToken))
+                return (null, NotFound("Token is missing"));
+
+            var hashedToken = TokenHelper.HashedThings(sessionToken);
+            var userId = await _redisExample.GetUserIdBySessionToken(hashedToken);
+
+            if (string.IsNullOrEmpty(userId))
+                return (null, NotFound("რედისში ტოკენი ვერ მოიძებნა "));
+
+            if (!await _userRoles.HasRole(userId, "Admin"))
+            {
+                var userWhoTakeAction = await _repository.GetByIdAsync(userId);
+                userWhoTakeAction.status = "არა აქტიური";
+                await _repository.UpdateAsync(userId, userWhoTakeAction);
+
+                HttpContext.Session.Remove("session-token");
+                Response.Cookies.Append("session-token", "", new CookieOptions
+                {
+                    Expires = DateTime.UtcNow.AddDays(-1),
+                    HttpOnly = true,
+                    Secure = true,
+                    SameSite = SameSiteMode.Strict
+                });
+
+                return (null, Unauthorized("წვდომა შეზღუდულია არ ხარ ადმინი მომხმარებელი დაბლოკილია"));
+            }
+
+            return (userId, null);
+        }
+
 
     }
 }

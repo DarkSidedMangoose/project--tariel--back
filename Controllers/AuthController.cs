@@ -12,6 +12,7 @@ using System.Net.Mail;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using static ASP.MongoDb.API.Controllers.TasksController;
 
 namespace ASP.MongoDb.API.Controllers
 {
@@ -19,6 +20,7 @@ namespace ASP.MongoDb.API.Controllers
     [ApiController]
     public class AuthController : ControllerBase
     {
+        private readonly IServerLogsRepository _serverLogsRepository;
         private readonly IUserRepository _userRepository;
         private readonly IConfiguration _configuration; // For accessing the secret key
         private readonly IDistributedCache _cache;
@@ -37,14 +39,14 @@ namespace ASP.MongoDb.API.Controllers
             {
                 return Unauthorized("session Token is missed from cookies");
             }
-            
-            var userId = await cache.GetStringAsync($"session:{sessionToken}");
+            var hashedToken = TokenHelper.HashedThings(sessionToken);
+            var userId = await cache.GetStringAsync($"session:{hashedToken}");
             if(string.IsNullOrEmpty(userId))
             {
                 return Unauthorized("sessionToken is missed from redis");
             }
 
-            await cache.RemoveAsync($"session:{sessionToken}");
+            await cache.RemoveAsync($"session:{hashedToken}");
 
             
                 // Remove cookie by setting it with an expired date
@@ -67,7 +69,8 @@ namespace ASP.MongoDb.API.Controllers
             }
 
             var sessionToken = HttpContext.Request.Cookies["session-token"];
-            await _cache.RemoveAsync($"session:{sessionToken}");
+            var hashedToken = TokenHelper.HashedThings(sessionToken);
+            await _cache.RemoveAsync($"session:{hashedToken}");
 
 
 
@@ -95,19 +98,23 @@ namespace ASP.MongoDb.API.Controllers
                 return Unauthorized("Session token is missing");
             }
 
-            var userId = await cache.GetStringAsync($"session:{sessionToken}");
+            var hashedToken = TokenHelper.HashedThings(sessionToken);
+
+            var userId = await cache.GetStringAsync($"session:{hashedToken}");
             if (userId == null)
             {
                 return Unauthorized("Session token not found or expired");
             }
 
-            await cache.RemoveAsync($"session:{sessionToken}");
+            await cache.RemoveAsync($"session:{hashedToken}");
 
             // Generate secure session token
             var newToken = GenerateSecureToken();
             var expiration = TimeSpan.FromMinutes(30);
 
-            await cache.SetStringAsync($"session:{newToken}", userId, new DistributedCacheEntryOptions
+            var newTokenHashed = TokenHelper.HashedThings(newToken);
+
+            await cache.SetStringAsync($"session:{newTokenHashed}", userId, new DistributedCacheEntryOptions
             {
                 AbsoluteExpirationRelativeToNow = expiration
             });
@@ -129,8 +136,15 @@ namespace ASP.MongoDb.API.Controllers
         public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
                                        [FromServices] LoginAttemptService attemptService)
         {
+            if (loginRequest == null)
+                return BadRequest("Login request is missing.");
+
+            if (string.IsNullOrEmpty(loginRequest.Username) || string.IsNullOrEmpty(loginRequest.Password))
+                return BadRequest("Username or password is missing.");
+
             if (await attemptService.IsLockedOutAsync(loginRequest.Username))
                 return Unauthorized("მომხმარებელი დაბლოკილია 15 წუთით.");
+
 
             var users = await _userRepository.GetAllAsync();
             var user = users.FirstOrDefault(u => u.username == loginRequest.Username);
@@ -203,14 +217,18 @@ namespace ASP.MongoDb.API.Controllers
         public async Task<IActionResult> VerifyMfa([FromBody] MfaRequest request)
         {
             var code = await _cache.GetStringAsync($"mfa:{request.UserId}");
-            if (code == null || code != request.Code)
+            var inputHash = TokenHelper.HashedThings(request.Code);
+            
+            if (code == null || code != inputHash)
                 return Unauthorized("კოდი არასწორია, ან ამოიწურა მისი მოქმედების დრო");
 
             // Generate secure session token
             var uniqueId = GenerateSecureToken();
             var expiration = TimeSpan.FromMinutes(30);
 
-            await _cache.SetStringAsync($"session:{uniqueId}", request.UserId,
+
+            var hashedToken = TokenHelper.HashedThings(uniqueId);
+            await _cache.SetStringAsync($"session:{hashedToken}", request.UserId,
                 new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = expiration });
 
             var cookieOptions = new CookieOptions
@@ -253,8 +271,11 @@ namespace ASP.MongoDb.API.Controllers
         private async Task CreateMfaCodeAndSetInRedis(string userId, string userEmail)
         {
             var code = new Random().Next(100000, 999999).ToString();
+            // Hash OTP before storing
+            using var sha = SHA256.Create();
+            var hashedOtp = Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(code)));
 
-            await _cache.SetStringAsync($"mfa:{userId}", code,
+            await _cache.SetStringAsync($"mfa:{userId}", hashedOtp,
         new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(3) });
 
             // Send MFA code via Gmail

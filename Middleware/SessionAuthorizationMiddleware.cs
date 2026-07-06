@@ -1,5 +1,7 @@
 ﻿    using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Caching.Distributed;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Tasks;
 namespace ASP.MongoDb.API.Middleware;
 
@@ -30,6 +32,9 @@ public class SessionAuthorizationMiddleware
         }
 
         var sessionToken = context.Request.Cookies["session-token"];
+
+       
+
         if (string.IsNullOrEmpty(sessionToken))
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
@@ -37,7 +42,12 @@ public class SessionAuthorizationMiddleware
             return;
         }
 
-       var userId = await _cache.GetStringAsync($"session:{sessionToken}");
+        using var sha = SHA256.Create();
+        var hashedToken = Convert.ToBase64String(
+            sha.ComputeHash(Encoding.UTF8.GetBytes(sessionToken))
+        );
+
+        var userId = await _cache.GetStringAsync($"session:{hashedToken}");
         if (userId == null)
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
@@ -45,6 +55,7 @@ public class SessionAuthorizationMiddleware
             return;
         }
 
+        Console.WriteLine("checked");
         await _next(context);
     }
 
