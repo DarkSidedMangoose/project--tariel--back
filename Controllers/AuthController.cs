@@ -2,14 +2,10 @@
 using ASP.MongoDb.API.Entities;
 using ASP.MongoDb.API.Repository;
 using ASP.MongoDb.API.Services;
-using DocumentFormat.OpenXml.Spreadsheet;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Distributed;
-using Microsoft.IdentityModel.Tokens;
-using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Mail;
-using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using static ASP.MongoDb.API.Controllers.TasksController;
@@ -20,98 +16,106 @@ namespace ASP.MongoDb.API.Controllers
     [ApiController]
     public class AuthController : ControllerBase
     {
-        private readonly IServerLogsRepository _serverLogsRepository;
         private readonly IUserRepository _userRepository;
         private readonly IConfiguration _configuration; // For accessing the secret key
         private readonly IDistributedCache _cache;
+        private readonly FileLogger _logger;
 
-        public AuthController(IUserRepository userRepository, IConfiguration configuration, IDistributedCache cache)
+        public AuthController(IUserRepository userRepository, IConfiguration configuration, IDistributedCache cache, IConfiguration configurationLogger)
         {
             _userRepository = userRepository ?? throw new ArgumentNullException(nameof(userRepository));
             _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
             _cache = cache ?? throw new ArgumentNullException(nameof(cache));
+            _logger = new FileLogger(configurationLogger, "AuthApi");
         }
         [HttpPost("eraseSessionToken")]
         public async Task<IActionResult> EraseSessionToken([FromServices] IDistributedCache cache)
         {
+            await _logger.WriteLogAsync("INFO", " მოთხოვნა დაიწყო", "eraseSessionToken");
+
             var sessionToken = HttpContext.Request.Cookies["session-token"];
-            if(string.IsNullOrEmpty(sessionToken))
+            if (string.IsNullOrEmpty(sessionToken))
             {
-                return Unauthorized("session Token is missed from cookies");
+                await _logger.WriteLogAsync("ERROR", " მოთხოვნის დროს session-token ვერ მოიძებნა Cookies-დან", "eraseSessionToken");
+                return Unauthorized("სესიის ტოკენი ვერ მოიძებნა cookie-დან");
             }
+
             var hashedToken = TokenHelper.HashedThings(sessionToken);
             var userId = await cache.GetStringAsync($"session:{hashedToken}");
-            if(string.IsNullOrEmpty(userId))
+            if (string.IsNullOrEmpty(userId))
             {
-                return Unauthorized("sessionToken is missed from redis");
+                await _logger.WriteLogAsync("ERROR", " Redis-ში ვერ მოიძებნა UserId sessionToken-ით", "eraseSessionToken");
+                return Unauthorized("სესიის ტოკენი ვერ მოიძებნა რედისში");
             }
 
             await cache.RemoveAsync($"session:{hashedToken}");
 
-            
-                // Remove cookie by setting it with an expired date
-                HttpContext.Response.Cookies.Append("session-token", "", new CookieOptions
-                {
-                    HttpOnly = true,
-                    Secure = true,
-                    SameSite = SameSiteMode.Strict,
-                    Expires = DateTime.UtcNow.AddDays(-1) // Expired in the past
-                });
-               
-            return Ok(new { message = "session token removed succesfully" });
+            HttpContext.Response.Cookies.Append("session-token", "", new CookieOptions
+            {
+                HttpOnly = true,
+                Secure = true,
+                SameSite = SameSiteMode.Strict,
+                Expires = DateTime.UtcNow.AddDays(-1)
+            });
+
+            await _logger.WriteLogAsync("SUCCESS", $" წარმატებით წაიშალა UserId: {userId}", "eraseSessionToken");
+            return Ok(new { message = "სესიის ტოკენი წაიშალა წარმატებით Redis-დან და Cookie-დან" });
         }
+
         [HttpGet("LogOut")]
         public async Task<IActionResult> LogOut([FromQuery] string Id)
         {
+            await _logger.WriteLogAsync("INFO", " მოთხოვნა დაიწყო", "LogOut");
+
             if (string.IsNullOrEmpty(Id))
             {
-                return BadRequest("token is missed");
+                await _logger.WriteLogAsync("ERROR", " მოთხოვნის დროს Id არის null", "LogOut");
+                return Unauthorized("Id-იყო null");
             }
 
             var sessionToken = HttpContext.Request.Cookies["session-token"];
             var hashedToken = TokenHelper.HashedThings(sessionToken);
             await _cache.RemoveAsync($"session:{hashedToken}");
 
-
-
-            Console.WriteLine("everything work well");
             HttpContext.Session.Remove("session-token");
 
-            // Expire the HttpOnly cookie
             Response.Cookies.Append("session-token", "", new CookieOptions
             {
-                Expires = DateTime.UtcNow.AddDays(-1), // Forces expiration
-                HttpOnly = true, // Keeps it secure
-                Secure = true, // Required if using HTTPS
-                SameSite = SameSiteMode.Strict // Adjust based on security needs
+                Expires = DateTime.UtcNow.AddDays(-1),
+                HttpOnly = true,
+                Secure = true,
+                SameSite = SameSiteMode.Strict
             });
 
-            return Ok("Session-token cookie removed successfully.");
+            await _logger.WriteLogAsync("SUCCESS", $" წარმატებით შესრულდა UserId: {Id}", "LogOut");
+            return Ok("სესია წარმატებით დასრულდა.");
         }
+
 
         [HttpPost("updateSessionToken")]
         public async Task<IActionResult> UpdateSessionToken([FromServices] IDistributedCache cache)
         {
+            await _logger.WriteLogAsync("INFO", " მოთხოვნა დაიწყო", "updateSessionToken");
+
             var sessionToken = HttpContext.Request.Cookies["session-token"];
             if (string.IsNullOrEmpty(sessionToken))
             {
-                return Unauthorized("Session token is missing");
+                await _logger.WriteLogAsync("ERROR", " მოთხოვნის დროს session-token ვერ მოიძებნა Cookie-ში", "updateSessionToken");
+                return Unauthorized("სესიის ტოკენი ვერ მოიძებნა Cookie-ში.");
             }
 
             var hashedToken = TokenHelper.HashedThings(sessionToken);
-
             var userId = await cache.GetStringAsync($"session:{hashedToken}");
-            if (userId == null)
+            if (string.IsNullOrEmpty(userId))
             {
-                return Unauthorized("Session token not found or expired");
+                await _logger.WriteLogAsync("ERROR", " Redis-ში ვერ მოიძებნა UserId sessionToken-ით", "updateSessionToken");
+                return Unauthorized("Redis-ში სესიის ტოკენი ვერ მოიძებნა.");
             }
 
             await cache.RemoveAsync($"session:{hashedToken}");
 
-            // Generate secure session token
             var newToken = GenerateSecureToken();
             var expiration = TimeSpan.FromMinutes(30);
-
             var newTokenHashed = TokenHelper.HashedThings(newToken);
 
             await cache.SetStringAsync($"session:{newTokenHashed}", userId, new DistributedCacheEntryOptions
@@ -127,54 +131,61 @@ namespace ASP.MongoDb.API.Controllers
                 Expires = DateTime.UtcNow.Add(expiration)
             });
 
-            return Ok(new { message = "Session token updated successfully" });
+            await _logger.WriteLogAsync("SUCCESS", $" წარმატებით განახლდა UserId: {userId}", "updateSessionToken");
+            return Ok(new { message = "სესიის ტოკენი წარმატებით განახლდა" });
         }
 
 
 
         [HttpPost("login")]
-        public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
+public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
                                        [FromServices] LoginAttemptService attemptService)
-        {
-            if (loginRequest == null)
-                return BadRequest("Login request is missing.");
+{
+        await _logger.WriteLogAsync("INFO", " მოთხოვნა დაიწყო", "login");
 
-            if (string.IsNullOrEmpty(loginRequest.Username) || string.IsNullOrEmpty(loginRequest.Password))
-                return BadRequest("Username or password is missing.");
+    if (loginRequest == null)
+    {
+        await _logger.WriteLogAsync("ERROR", " მოთხოვნის დროს loginRequest არის null", "login");
+        return BadRequest("მომხმარებლიდან ვერ მოხდა ინფორმაციის მიღება.");
+    }
 
-            if (await attemptService.IsLockedOutAsync(loginRequest.Username))
-                return Unauthorized("მომხმარებელი დაბლოკილია 15 წუთით.");
+    if (string.IsNullOrEmpty(loginRequest.Username) || string.IsNullOrEmpty(loginRequest.Password))
+    {
+        await _logger.WriteLogAsync("ERROR", " მოთხოვნის დროს Username ან Password არის null", "login");
+        return BadRequest("მიღებული Username ან Passwor არის Null.");
+    }
 
+    if (await attemptService.IsLockedOutAsync(loginRequest.Username))
+    {
+        await _logger.WriteLogAsync("ERROR", $" მომხმარებელი {loginRequest.Username} დაბლოკილია 15 წუთით", "login");
+        return Unauthorized("მომხმარებელი დაბლოკილია 15 წუთით.");
+    }
 
-            var users = await _userRepository.GetAllAsync();
-            var user = users.FirstOrDefault(u => u.username == loginRequest.Username);
+    var users = await _userRepository.GetAllAsync();
+    var user = users.FirstOrDefault(u => u.username == loginRequest.Username);
 
-            if (user == null || user.status == "არა აქტიური" || !BCrypt.Net.BCrypt.Verify(loginRequest.Password, user.passwordHash))
-            {
-                if(!BCrypt.Net.BCrypt.Verify(loginRequest.Password, user.passwordHash)) {
-                    attemptService.RegisterFailedAttemptAsync(loginRequest.Username);
-                }
-                return Unauthorized("შეყვანილი User ან Password არასწორია");
-            }
+    if (user == null || user.status == "არა აქტიური" || !BCrypt.Net.BCrypt.Verify(loginRequest.Password, user.passwordHash))
+    {
+        await _logger.WriteLogAsync("ERROR", $" ვერ მოიძებნა, არააქტიურია ან პაროლი არასწორია Username: {loginRequest.Username}", "login");
+        if (!BCrypt.Net.BCrypt.Verify(loginRequest.Password, user?.passwordHash ?? ""))
+            await attemptService.RegisterFailedAttemptAsync(loginRequest.Username);
 
-            if(user.id != null && user.email != null)
-            {
+        return Unauthorized("შეყვანილი User ან Password არასწორია");
+    }
 
-            await CreateMfaCodeAndSetInRedis(user.id, user.email);
-            } else
-            {
-                return BadRequest("მონაცემთა ბაზიდან ვერ მოხდა საჭირო ინფორმაციების მიღება");
-            }
+    if (user.id != null && user.email != null)
+    {
+        await CreateMfaCodeAndSetInRedis(user.id, user.email);
+    }
+    else
+    {
+        await _logger.WriteLogAsync("ERROR", " მონაცემთა ბაზიდან ვერ მოხდა საჭირო ინფორმაციის მიღება", "login");
+        return BadRequest("მონაცემთა ბაზიდან ვერ მოხდა საჭირო ინფორმაციების მიღება");
+    }
 
-
-
-            return Ok(new
-            {
-                message = "MFA Code sent to email",
-                userId = user.id,
-                userEmail = user.email
-            });
-        }
+    await _logger.WriteLogAsync("SUCCESS", $" წარმატებით შესრულდა Username: {loginRequest.Username}, MFA კოდი გაიგზავნა", "login");
+    return Ok(new { message = "MFA კოდი გაიგზავნა mail-ზე", userId = user.id, userEmail = user.email });
+}
 
         public class MfaRequest
         {
@@ -191,41 +202,48 @@ namespace ASP.MongoDb.API.Controllers
         [HttpPost("reset-mfa")]
         public async Task<IActionResult> ResetMfa([FromBody] ResetMfaRequest request)
         {
-            if(request.UserId == null || request.Email == null)
+            await _logger.WriteLogAsync("INFO", " მოთხოვნა დაიწყო", "resetMfa");
+
+            if (request.UserId == null || request.Email == null)
             {
-                return BadRequest("Unknown Error თავიდან სცადეთ და დაუკავშირდით დეველოპერს");
+                await _logger.WriteLogAsync("ERROR", " მოთხოვნის დროს UserId ან Email არის null", "resetMfa");
+                return BadRequest("მომხმარებლის მიერ ვერ მოხდა ინფორმაციის სწორად მიღება");
             }
 
             await _cache.RemoveAsync($"mfa:{request.UserId}");
 
             if (request.UserId != null && request.Email != null)
             {
-
                 await CreateMfaCodeAndSetInRedis(request.UserId, request.Email);
             }
             else
             {
+                await _logger.WriteLogAsync("ERROR", " მონაცემთა ბაზიდან ვერ მოხდა საჭირო ინფორმაციის მიღება", "resetMfa");
                 return BadRequest("მონაცემთა ბაზიდან ვერ მოხდა საჭირო ინფორმაციების მიღება");
             }
 
-
-            return Ok("everything worked well");
+            await _logger.WriteLogAsync("SUCCESS", $" წარმატებით შესრულდა UserId: {request.UserId}", "resetMfa");
+            return Ok("კოდი თავიდან გაიგზავნა Mail-ზე");
         }
+
 
 
         [HttpPost("verify-mfa")]
         public async Task<IActionResult> VerifyMfa([FromBody] MfaRequest request)
         {
+            await _logger.WriteLogAsync("INFO", $" მოთხოვნა დაიწყო", "verifyMfa");
+
             var code = await _cache.GetStringAsync($"mfa:{request.UserId}");
             var inputHash = TokenHelper.HashedThings(request.Code);
-            
-            if (code == null || code != inputHash)
-                return Unauthorized("კოდი არასწორია, ან ამოიწურა მისი მოქმედების დრო");
 
-            // Generate secure session token
+            if (code == null || code != inputHash)
+            {
+                await _logger.WriteLogAsync("ERROR", $" კოდი არასწორია ან ამოიწურა UserId: {request.UserId}", "verifyMfa");
+                return Unauthorized("კოდი არასწორია, ან ამოიწურა მისი მოქმედების დრო");
+            }
+
             var uniqueId = GenerateSecureToken();
             var expiration = TimeSpan.FromMinutes(30);
-
 
             var hashedToken = TokenHelper.HashedThings(uniqueId);
             await _cache.SetStringAsync($"session:{hashedToken}", request.UserId,
@@ -241,8 +259,10 @@ namespace ASP.MongoDb.API.Controllers
 
             Response.Cookies.Append("session-token", uniqueId, cookieOptions);
 
-            return Ok(new { message = "Authentication successful" });
+            await _logger.WriteLogAsync("SUCCESS", $" წარმატებით შესრულდა UserId: {request.UserId}", "verifyMfa");
+            return Ok(new { message = "მომხმარებელი წარმატებით დაუკავშირდა სისტემას" });
         }
+
         private string GenerateSecureToken(int size = 32)
         {
             // 32 bytes = 256-bit token
@@ -301,41 +321,3 @@ namespace ASP.MongoDb.API.Controllers
 
 
 
-//var token = GenerateJwtToken(user);
-
-//var cookieOptions = new CookieOptions
-//{
-//    HttpOnly = true,
-//    Secure = true, // Set to true for HTTPS in production
-//    SameSite = SameSiteMode.None, // Required for cross-origin requests
-//    Path = "/",
-//    Expires = DateTime.UtcNow.AddHours(1),
-//};
-
-//Response.Cookies.Append("auth-token", token, cookieOptions);
-
-
-
-//return Ok(new { message = "Authentication succesful!" });
-//        }
-
-//        private string GenerateJwtToken(Users user)
-//{
-//    // Add the user's role as a standard "role" claim
-//    var claims = new[] {
-//                new Claim(JwtRegisteredClaimNames.Sub, user.id),  // User's id
-//                new Claim(ClaimTypes.Role, user.role) // Role of the user
-//            };
-
-//    var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_configuration["JwtSettings:SecretKey"]));
-//    var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-
-//    var token = new JwtSecurityToken(
-//        issuer: _configuration["JwtSettings:Issuer"],
-//        audience: _configuration["JwtSettings:Audience"],
-//        claims: claims,
-//        expires: DateTime.Now.AddHours(1),
-//        signingCredentials: creds);
-
-//    return new JwtSecurityTokenHandler().WriteToken(token);
-//}

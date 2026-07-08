@@ -1,4 +1,5 @@
-﻿using ASP.MongoDb.API.Services;
+﻿using ASP.MongoDb.API.Repository;
+using ASP.MongoDb.API.Services;
 using static ASP.MongoDb.API.Controllers.TasksController;
 
 namespace ASP.MongoDb.API.Middleware
@@ -7,23 +8,27 @@ namespace ASP.MongoDb.API.Middleware
     {
         private readonly RequestDelegate _next;
         private readonly RedisExample _redisExample;
+        private readonly FileLogger _fileLogger;
 
 
-        public LoggingMiddleware(RequestDelegate next, RedisExample redisExample)
+        public LoggingMiddleware(RequestDelegate next, RedisExample redisExample, IConfiguration configuration)
         {
             _next = next;
             _redisExample = redisExample;
+          
+            _fileLogger = new FileLogger(configuration, "middleware");
         }
 
-        public async Task InvokeAsync(HttpContext context, LogService logService)
+        public async Task InvokeAsync(HttpContext context)
         {
             var sessionToken = context.Request.Cookies["session-token"];
-            var userId = "anonimous"; 
+            var userId = "anonymous";
             if (sessionToken != null)
             {
             var hashedToken = TokenHelper.HashedThings(sessionToken);
 
              userId = await _redisExample.GetUserIdBySessionToken(hashedToken);
+                
             }
 
 
@@ -50,7 +55,8 @@ namespace ASP.MongoDb.API.Middleware
             {
                 // Request დაწყების ლოგი
 
-                await logService.WriteLogAsync("RequestStart", userId, "-", $"{result}", ip, "Info", ramStart, cpuStartString);
+
+                await _fileLogger.WriteLogAsync("INFO", $"{userId}--{ip}--{path}--{ramStart}--{cpuStart}", "MiddleWare") ;
 
                 await _next(context);
 
@@ -66,12 +72,14 @@ namespace ASP.MongoDb.API.Middleware
 
 
                 // წარმატებული დასრულების ლოგი
-                await logService.WriteLogAsync("RequestEnd", userId, "-", $"{result}-{elapsedMs}", ip, "Success",ramUsage, cpuUsed);
+                await _fileLogger.WriteLogAsync("SUCCESS", $"{userId}--{ip}--{path}--{ramUsage}-{cpuUsed}", "MiddleWare");
+
             }
             catch (Exception ex)
             {
                 // შეცდომის ლოგი
-                await logService.WriteLogAsync("RequestError", userId, "-", ex.Message, ip, "Error", null, null);
+                await _fileLogger.WriteLogAsync("Error", $"{userId}--{ip}--{path}", "MiddleWare");
+
                 throw; // ისევ გადააგდებს exception‑ს
             }
         }

@@ -27,20 +27,24 @@ namespace ASP.MongoDb.API.Controllers
         private readonly ITasksRepository _tasksRepository;
         private readonly RedisExample _redisExample;
         private readonly IFileService _fileService;
+        private readonly FileLogger _logger;
 
-        /// კონტროლერის კონსტრუქტორი - ინიციალიზაცია ხდება დამოკიდებულებების ინექციით
+       
         public TasksController(
             ITasksRepository tasksRepository,
             IUserRepository userRepository,
             IHubContext<NotificationHub> hubContext,
             RedisExample redisExample,
-            IFileService fileService)
+            IFileService fileService,
+            IConfiguration configuration)
         {
             _hubContext = hubContext ?? throw new ArgumentNullException(nameof(hubContext));
             _userRepository = userRepository ?? throw new ArgumentNullException(nameof(userRepository));
             _tasksRepository = tasksRepository ?? throw new ArgumentNullException(nameof(tasksRepository));
             _redisExample = redisExample ?? throw new ArgumentNullException(nameof(redisExample));
             _fileService = fileService ?? throw new ArgumentNullException(nameof(fileService));
+            _fileService = fileService ?? throw new ArgumentNullException(nameof(fileService));
+            _logger = new FileLogger(configuration, "TasksAPI") ?? throw new ArgumentNullException(nameof(configuration));
         }
 
         [HttpGet("finished")]
@@ -57,39 +61,21 @@ namespace ASP.MongoDb.API.Controllers
         /// აბრუნებს მომლოდინე დავალებებს (onPending)
        
 
-        /// აბრუნებს ბოლო ლოგის გამგზავნისა და მიმღების სახელებს კომენტარისთვის
-        [HttpGet("getCommentDesireDatas")]
-        public async Task<IActionResult> GetCommentDesireDatas([FromQuery] string taskId)
-        {
-            if (string.IsNullOrEmpty(taskId))
-                return BadRequest("Task Id Is missing");
+       
 
-            var task = await _tasksRepository.GetByIdAsync(taskId);
-            if (task == null)
-                return BadRequest("There is not any task according to that id");
+        ///// აბრუნებს კონკრეტული საქმის სრულ ინფორმაციას ID-ის მიხედვით
+        //[HttpGet("getSpecificTaskData")]
+        //public async Task<IActionResult> GetSpecificTask([FromQuery] string taskId)
+        //{
+        //    if (string.IsNullOrEmpty(taskId))
+        //        return BadRequest("there is Error not taskId");
 
-            var lastLog = task.dataLogs?.LastOrDefault();
+        //    var specificTask = await _tasksRepository.GetByIdAsync(taskId);
+        //    if (specificTask == null)
+        //        return BadRequest("there is not that task something error");
 
-            return Ok(new
-            {
-                senterName = lastLog?.receiverName,
-                receiverName = lastLog?.addedByName
-            });
-        }
-
-        /// აბრუნებს კონკრეტული დავალების სრულ ინფორმაციას ID-ის მიხედვით
-        [HttpGet("getSpecificTaskData")]
-        public async Task<IActionResult> GetSpecificTask([FromQuery] string taskId)
-        {
-            if (string.IsNullOrEmpty(taskId))
-                return BadRequest("there is Error not taskId");
-
-            var specificTask = await _tasksRepository.GetByIdAsync(taskId);
-            if (specificTask == null)
-                return BadRequest("there is not that task something error");
-
-            return Ok(specificTask);
-        }
+        //    return Ok(specificTask);
+        //}
 
         /// ფილტრაციისთვის საჭირო მოდელი
         public class GetFilteredDatas
@@ -100,16 +86,26 @@ namespace ASP.MongoDb.API.Controllers
             public int take { get; set; }
         }
 
-        /// აბრუნებს დავალებებს მოცემული ფილტრების მიხედვით (მომხმარებლის დონისა და სტატუსის გათვალისწინებით)
+        /// აბრუნებს საქმეებს მოცემული ფილტრების მიხედვით (მომხმარებლის დონისა და სტატუსის გათვალისწინებით)
         [HttpPost("getFilteredData")]
         public async Task<IActionResult> GetFilteredData([FromBody] GetFilteredDatas? filteredData)
         {
+            await _logger.WriteLogAsync("INFO", $"მოთხოვნა დაიწყო", "getFilteredData");
+
             if (filteredData == null || filteredData.filterData == null)
-                return BadRequest("there is problem");
+            {
+
+
+                await _logger.WriteLogAsync("ERROR", $"საქმეების ფილტრის დროს ერთ-ერთი property: filterData ან filterData.filterData იყო null", "getFilteredData");
+                return BadRequest("მიღებული ფილტრის მონაცემებიდან ერთ-ერთი იყო null");
+            }
 
             var user = await GetValidUserAsync();
             if (user == null)
-                return Unauthorized("User not found");
+            {
+                await _logger.WriteLogAsync("ERROR", $"საქმეების ფილტრის დროს იუზერის ვალიდაცია ტოკენით ვერ მოხერხდა", "getFilteredData");
+                return Unauthorized("საქმეების ფილტრის დროს იუზერის ვალიდაცია ტოკენით ვერ მოხერხდა");
+            }
 
             var filterBuilder = Builders<Tasks>.Filter;
             var filters = new List<FilterDefinition<Tasks>>();
@@ -150,63 +146,91 @@ namespace ASP.MongoDb.API.Controllers
 
             var combinedFilter = filterBuilder.And(filters);
 
-            var tasks = await _tasksRepository.GetPagedTasksAsync(
+            try
+            {
+             
+               
+                var tasks = await _tasksRepository.GetPagedTasksAsync(
                 combinedFilter,
                 filteredData.skip,
                 filteredData.take,
                 $"level{user.level}"
             );
 
-            var results = tasks.Select(t => new
-            {
-                t.id,
-                t.workingCode,
-                t.convicted,
-                t.registerDate,
-                t.lawyer,
-                t.dataLogs,
-                t.statusIdentifier,
-                t.lawyerId
-            });
+                var results = tasks.Select(t => new
+                {
+                    t.id,
+                    t.workingCode,
+                    t.convicted,
+                    t.registerDate,
+                    t.lawyer,
+                    t.dataLogs,
+                    t.statusIdentifier,
+                    t.lawyerId
+                });
 
-            return Ok(results);
+
+                await _logger.WriteLogAsync("SUCCESS", $"საქმეები წარმატებით გაიფილტრა და დაუბრუნდა მომხმარებელს", "getFilteredData");
+
+                return Ok(results);
+            }
+            catch (Exception ex)
+            {
+                await _logger.WriteLogAsync("ERROR", $"ფილტრაციის დროს მოხდა შეცდომა: {ex.Message}", "getFilteredData");
+                return StatusCode(500, "სერვერის შიდა პრობლემა");
+            }
+           
         }
 
 
-        
-        /// დავალების დასრულება და დამტკიცებისთვის გაგზავნა
+
+        /// საქმის დასრულება 
         [HttpPut("endTask")]
         public async Task<IActionResult> EndTask([FromBody] OverTaskRequest? overtaskRequest)
         {
+            await _logger.WriteLogAsync("INFO", $"მოთხოვნა დაიწყო", "endTask");
+
             if (overtaskRequest == null)
-                return BadRequest("Task request cannot be null");
+            {
+                await _logger.WriteLogAsync("ERROR", $"დავალების დასრულების დროს მოხდა შეცდომა: მიღებული Request არის null", "endTask");
+                return BadRequest($"დავალების დასრულების დროს მოხდა შეცდომა: მიღებული Request არის null");
+            }
 
-
-            
-
-            
             try
             {
                 var georgiaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Georgian Standard Time");
                 var georgiaTime = TimeZoneInfo.ConvertTime(DateTime.Now, georgiaTimeZone);
+
                 var taskId = overtaskRequest.taskId;
                 if (string.IsNullOrEmpty(taskId))
-                    return BadRequest("TaskId is required");
+                {
+                    await _logger.WriteLogAsync("ERROR", $"დავალების დასრულების დროს მოხდა შეცდომა: overTaskRequest.taskId არის null", "endTask");
+                    return BadRequest($"დავალების დასრულების დროს მოხდა შეცდომა: overTaskRequest.taskId არის null");
+                }
 
                 var taskById = await _tasksRepository.GetByIdAsync(taskId);
                 if (taskById == null)
-                    return NotFound($"Task with ID {taskId} not found");
+                {
+                    await _logger.WriteLogAsync("ERROR", $"დავალების დასრულების დროს ვერ მოიძებნა Task ID: {taskId}", "endTask");
+                    return NotFound($"დავალების დასრულების დროს ვერ მოიძებნა Task ID: {taskId}");
+                }
 
                 var userId = await getUserIdViaSessionToken();
-
                 if (string.IsNullOrEmpty(userId))
-                    return Unauthorized("User ID not found in session");
+                {
+                    await _logger.WriteLogAsync("ERROR", $"დავალების დასრულების დროს ვერ მოიძებნა UserId სესიის ტოკენიდან", "endTask");
+                    return Unauthorized($"დავალების დასრულების დროს ვერ მოიძებნა UserId სესიის ტოკენიდან");
+                }
 
                 if (userId != taskById.lawyerId)
-
-
                 {
+
                     var sessionToken = HttpContext.Request.Cookies["session-token"];
+                    if(string.IsNullOrEmpty(sessionToken))
+                    {
+                        await _logger.WriteLogAsync("ERROR", $"დავალების დასრულების დროს იუზერმა,რომლის id-Cookie-ში არც მოიძებნა {userId} სცადა სხვისი საქმის დასრულება (TaskId: {taskId})", "endTask");
+                        return Unauthorized("შენ არ ხარ ადმინი და არც სესიის ტოკენი მოიძებნა ნახუი სისტემიდან");
+                    }
                     var hashedSessionToken = TokenHelper.HashedThings(sessionToken);
                     await _redisExample.RemoveSessionAsync($"session:{hashedSessionToken}");
 
@@ -218,210 +242,277 @@ namespace ASP.MongoDb.API.Controllers
                         Secure = true,
                         SameSite = SameSiteMode.Strict
                     });
-
-                    return BadRequest("unauthorized access try");
+                    await _logger.WriteLogAsync("ERROR", $"დავალების დასრულების დროს იუზერმა {userId} სცადა სხვისი საქმის დასრულება (TaskId: {taskId})", "endTask");
+                    return Unauthorized("შენ არ ხარ ადმინი");
                 }
 
                 var lawyerUser = await _userRepository.GetByIdAsync(taskById.lawyerId);
+                if(lawyerUser == null)
+                {
+                    await _logger.WriteLogAsync("ERROR", $"მომხმარებელი ვერ მოიძებნა ბაზაზე", "endTask");
+                    return BadRequest("მონაცემთა ბაზაში ვერ მოიძებნა მომხმარებელი");
+                }
                 lawyerUser.amountOfOnGoingTasks -= 1;
                 lawyerUser.amountOfFinishedTasks += 1;
-
                 await _userRepository.UpdateAsync(taskById.lawyerId, lawyerUser);
 
                 taskById.status = false;
                 taskById.timeSpan = DateTime.UtcNow;
-
                 taskById.statusIdentifier = "დამთავრებული";
                 await _tasksRepository.UpdateAsync(overtaskRequest.taskId, taskById);
 
-                return Ok("everything work well");
+                await _logger.WriteLogAsync("SUCCESS", $"Task {taskId} წარმატებით დასრულდა იუზერის {userId} მიერ", "endTask");
+
+                return Ok("დავალება წარმატებით გადავიდა დასრულებული საქმეების რეესტრში");
             }
             catch (Exception ex)
             {
-                return StatusCode(500, $"internal server error: {ex.Message}");
+                await _logger.WriteLogAsync("ERROR", $"დავალების დასრულების დროს მოხდა Exception: {ex.Message}", "endTask");
+                return StatusCode(500, $"სერვერის პრობლემა: {ex.Message}");
             }
         }
 
+        /// საქმის აღდგენა
         [HttpPut("recoverTask")]
         public async Task<IActionResult> RecoverTask([FromBody] OverTaskRequest? overtaskRequest)
         {
+            await _logger.WriteLogAsync("INFO", $"recoverTask მოთხოვნა დაიწყო", "recoverTask");
+
             if (overtaskRequest == null)
-                return BadRequest("Task request cannot be null");
-
-
-
-
-           
-
-
-            
+            {
+                await _logger.WriteLogAsync("ERROR", $"დავალების აღდგენის დროს მიღებული Request არის null", "recoverTask");
+                return BadRequest($"დავალების აღდგენის დროს მიღებული Request არის null");
+            }
 
             try
             {
                 var georgiaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Georgian Standard Time");
                 var georgiaTime = TimeZoneInfo.ConvertTime(DateTime.Now, georgiaTimeZone);
+
                 var taskId = overtaskRequest.taskId;
                 if (string.IsNullOrEmpty(taskId))
-                    return BadRequest("TaskId is required");
+                {
+                    await _logger.WriteLogAsync("ERROR", $"დავალების აღდგენის დროს მიღებული taskId არის null", "recoverTask");
+                    return BadRequest("საქმის TaskId ვერ მოიძებნა");
+                }
 
                 var taskById = await _tasksRepository.GetByIdAsync(taskId);
                 if (taskById == null)
-                    return NotFound($"Task with ID {taskId} not found");
+                {
+                    await _logger.WriteLogAsync("ERROR", $"დავალების აღდგენის დროს ვერ მოიძებნა Task ID: {taskId}", "recoverTask");
+                    return NotFound($"საქმე id-ით {taskId} not found");
+                }
 
                 var userId = await getUserIdViaSessionToken();
-                   
-
-
                 if (string.IsNullOrEmpty(userId))
-                    return Unauthorized("User ID not found in session");
+                {
+                    await _logger.WriteLogAsync("ERROR", $"დავალების აღდგენის დროს ვერ მოიძებნა UserId სესიის ტოკენიდან", "recoverTask");
+                    return Unauthorized("დავალების აღდგენის დროს ვერ მოიძებნა UserId სესიის ტოკენიდან");
+                }
 
+                if (userId != taskById.lawyerId)
+                {
 
-                if(userId != taskById.lawyerId)
-                
-
-                    {
                     var sessionToken = HttpContext.Request.Cookies["session-token"];
+                    if(sessionToken == null)
+                    {
+                        await _logger.WriteLogAsync("ERROR", $"სესიის ტოკენი არ მოიძებნა", "recoverTask");
+                        return Unauthorized("სესიის ტოკენი არ მოიძებნა");
+                    }
                     var hashedSessionToken = TokenHelper.HashedThings(sessionToken);
                     await _redisExample.RemoveSessionAsync($"session:{hashedSessionToken}");
 
-                        HttpContext.Session.Remove("session-token");
-                        Response.Cookies.Append("session-token", "", new CookieOptions
-                        {
-                            Expires = DateTime.UtcNow.AddDays(-1),
-                            HttpOnly = true,
-                            Secure = true,
-                            SameSite = SameSiteMode.Strict
-                        });
-
-                        return BadRequest("unauthorized access try");
-                    }
-
-                
+                    HttpContext.Session.Remove("session-token");
+                    Response.Cookies.Append("session-token", "", new CookieOptions
+                    {
+                        Expires = DateTime.UtcNow.AddDays(-1),
+                        HttpOnly = true,
+                        Secure = true,
+                        SameSite = SameSiteMode.Strict
+                    });
+                    await _logger.WriteLogAsync("ERROR", $"დავალების აღდგენის დროს იუზერმა {userId} სცადა სხვისი საქმის აღდგენა (TaskId: {taskId})", "recoverTask");
+                    return Unauthorized("არა ავტორიზირებული მოთხოვნა ");
+                }
 
                 taskById.status = true;
                 taskById.timeSpan = DateTime.UtcNow;
                 taskById.statusIdentifier = "აღდგენილი";
+
                 var lawyerUser = await _userRepository.GetByIdAsync(taskById.lawyerId);
+                if(lawyerUser == null)
+                {
+                    await _logger.WriteLogAsync("ERROR", $"მომხმარებელი ვერ მოიძებნა ბაზაში", "recoverTask");
+                    return BadRequest("მონაცემთა ბაზაში ვერ მოიძებნა მომხმარებელი");
+                }
                 lawyerUser.amountOfFinishedTasks -= 1;
                 lawyerUser.amountOfOnGoingTasks += 1;
 
                 await _userRepository.UpdateAsync(taskById.lawyerId, lawyerUser);
                 await _tasksRepository.UpdateAsync(overtaskRequest.taskId, taskById);
 
-                return Ok("everything work well");
+                await _logger.WriteLogAsync("SUCCESS", $"Task {taskId} წარმატებით აღდგა იუზერის {userId} მიერ", "recoverTask");
+
+                return Ok("მოთხოვნა წარმატებით დამუშავდა");
             }
             catch (Exception ex)
             {
-                return StatusCode(500, $"internal server error: {ex.Message}");
+                await _logger.WriteLogAsync("ERROR", $"დავალების აღდგენის დროს მოხდა Exception: {ex.Message}", "recoverTask");
+                return StatusCode(500, $"შიდა სერვერის პრობლემა: {ex.Message}");
             }
         }
+
 
         /// ახალი დავალების შექმნა
         [HttpPost("addNewTask")]
         public async Task<IActionResult> AddNewTask([FromBody] AddTaskRequest? request)
         {
+            await _logger.WriteLogAsync("INFO", $"მოთხოვნა დაიწყო", "addNewTask");
 
             if (request?.FirstArgument == null)
-                return BadRequest("Problem Tasks is null");
-
-            var georgiaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Georgian Standard Time");
-            var georgiaTime = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, georgiaTimeZone);
-
-            var task = request.FirstArgument;
-            var userLevel = $"level{request.SecondArgument.level}";
-            var user = await _userRepository.GetByIdAsync(request.SecondArgument.id);
-            var receiverUser = await _userRepository.GetByIdAsync(request.thirdArgument);
-
-            receiverUser.amountOfOnGoingTasks += 1;
-
-            await _userRepository.UpdateAsync(receiverUser.id, receiverUser);
-            
-           
-            var wholeData = new Tasks
             {
-                workingCode = task.addNew.workingCode,
-                convicted = task.addNew.convicted,
-                lawyer = task.addNew.lawyer,
-                registerDate = georgiaTime.ToString("yyyy-MM-dd"),
-                status = true,
-                taskAttachedData = [],
-                lawyerId = request.thirdArgument,
-                statusIdentifier = "მიმდინარე",
-                timeSpan = DateTime.UtcNow,
-                dataLogs = new List<Tasks.TaskLogEntry>
-    {
-        new Tasks.TaskLogEntry
-        {
-            level = user.level,
-           timestamp = georgiaTime.ToString("yyyy-MM-dd HH:mm:ss"),
-            addedByName = user.fullname,
-            addedById = user.id,
-            description = "საქმის დამატება ბაზაში",
-            receiverName = user.fullname,
-            receiverId = user.id,
-            comment = "საქმე დამატებულია",
-            imgUrl = user.imgUrl
-        },
-       
-    }
+                await _logger.WriteLogAsync("ERROR", $"ახალი დავალების დამატების დროს მიღებული FirstArgument არის null", "addNewTask");
+                return BadRequest($"ახალი დავალების დამატების დროს მიღებული FirstArgument არის null");
+            }
 
+            try
+            {
+                var georgiaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Georgian Standard Time");
+                var georgiaTime = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, georgiaTimeZone);
 
-            };
+                var task = request.FirstArgument;
+                var userLevel = $"level{request.SecondArgument.level}";
+                if (request.SecondArgument.id == null ) {
+                     await _logger.WriteLogAsync("ERROR", $"ახალი დავალების დამატების დროს მიღებული SecondArgument.id არის null", "addNewTask");
+                    return BadRequest("ახალი დავალების დამატების დროს მიღებული SecondArgument.id  არის null");
+                } 
+                var user = await _userRepository.GetByIdAsync(request.SecondArgument.id);
+                var receiverUser = await _userRepository.GetByIdAsync(request.thirdArgument);
 
-            await _tasksRepository.CreateAsync(wholeData!);
-            return Ok("data has upload succesfully");
+                if (user == null)
+                {
+                    await _logger.WriteLogAsync("ERROR", $"ახალი დავალების დამატების დროს ვერ მოიძებნა ავტორი UserId: {request.SecondArgument.id}", "addNewTask");
+                    return Unauthorized("ახალი დავალების დამატების დროს ვერ მოიძებნა დავალების დამმატებელი");
+                }
+
+                if (receiverUser == null)
+                {
+                    await _logger.WriteLogAsync("ERROR", $"ახალი დავალების დამატების დროს ვერ მოიძებნა მიმღები UserId: {request.thirdArgument}", "addNewTask");
+                    return BadRequest("დავალების მიმღების ინფორმაცია ვერ წამოვიდა ბაზიდან");
+                }
+
+                if (user.role != "Admin" && user.id != receiverUser.id)
+                {
+                    await _logger.WriteLogAsync("ERROR", $"არა ავტორიზირებული ქმედება: მომხმარებელი {user.id} სცადა სხვა მომხმარებლისთვის საქმის დამატება", "addNewTask");
+                    return BadRequest("არა ავტორიზირებული ქმედება, მომხმარებელმა რომელიც არ არის ადმინი სცადა სხვა მომხმარებლისთვის საქმის დამატება");
+                }
+
+                receiverUser.amountOfOnGoingTasks += 1;
+                if(receiverUser.id == null) {
+                    await _logger.WriteLogAsync("ERROR", $"დავალების მიმღების id არის null", "addNewTask");
+
+                    return BadRequest("მიმღები მომხმარებლის Id არის null ხარვეზია");
+                }
+
+                if(task.addNew == null)
+                {
+                    await _logger.WriteLogAsync("ERROR", $"მიღებული პარამეტრები, კერძოდ Task.addNew არის null", "addNewTask");
+
+                    return BadRequest("მიღებული პარამეტრები, კერძოდ Task.addNew არის null");
+                }
+                await _userRepository.UpdateAsync(receiverUser.id, receiverUser);
+
+                var wholeData = new Tasks
+                {
+                    workingCode = task.addNew.workingCode,
+                    convicted = task.addNew.convicted,
+                    lawyer = task.addNew.lawyer,
+                    registerDate = georgiaTime.ToString("yyyy-MM-dd"),
+                    status = true,
+                    taskAttachedData = [],
+                    lawyerId = request.thirdArgument,
+                    statusIdentifier = "მიმდინარე",
+                    timeSpan = DateTime.UtcNow,
+                    dataLogs = new List<Tasks.TaskLogEntry>
+            {
+                new Tasks.TaskLogEntry
+                {
+                    level = user.level,
+                    timestamp = georgiaTime.ToString("yyyy-MM-dd HH:mm:ss"),
+                    addedByName = user.fullname,
+                    addedById = user.id,
+                    description = "საქმის დამატება ბაზაში",
+                    receiverName = user.fullname,
+                    receiverId = user.id,
+                    comment = "საქმე დამატებულია",
+                    imgUrl = user.imgUrl
+                }
+            }
+                };
+
+                await _tasksRepository.CreateAsync(wholeData!);
+
+                await _logger.WriteLogAsync("SUCCESS", $"ახალი Task წარმატებით დაემატა UserId: {user.id} → ReceiverId: {receiverUser.id}", "addNewTask");
+
+                return Ok("დავალება წარმატებით დაემატა ბაზაზე");
+            }
+            catch (Exception ex)
+            {
+                await _logger.WriteLogAsync("ERROR", $"ახალი დავალების დამატების დროს მოხდა Exception: {ex.Message}", "addNewTask");
+                return StatusCode(500, $"შიდა სერვერის პრობლემა: {ex.Message}");
+            }
         }
 
         [HttpGet("getDataLogs")]
         public async Task<IActionResult> GetDataLogs([FromQuery] string id)
         {
+            await _logger.WriteLogAsync("INFO", $"მოთხოვნა დაიწყო", "getDataLogs");
+
             if (string.IsNullOrEmpty(id))
-                return BadRequest("id is not valid");
+            {
+                await _logger.WriteLogAsync("ERROR", $"დავალების ლოგების წამოღების დროს მიღებული id არის null ან ცარიელი", "getDataLogs");
+                return BadRequest("id არ არის ვალიდური");
+            }
+
             var task = await _tasksRepository.GetByIdAsync(id);
             if (task == null)
-                return BadRequest("we cant find task");
+            {
+                await _logger.WriteLogAsync("ERROR", $"დავალების ლოგების წამოღების დროს ვერ მოიძებნა Task ID: {id}", "getDataLogs");
+                return BadRequest("საქმე დავალების ლოგების წამოღების დროს ვერ მოიძებნა ");
+            }
 
+            await _logger.WriteLogAsync("SUCCESS", $"Task {id}-ის dataLogs წარმატებით დაბრუნდა", "getDataLogs");
             return Ok(task.dataLogs);
         }
 
 
-        /// ფაილის ატვირთვა დავალებასთან (სურათი, ვიდეო, word ან სხვა)
         [RequestSizeLimit(1073741824)]
         [HttpPost("upload")]
         public async Task<IActionResult> UploadFile([FromForm] IFormFile file, [FromForm] string id)
         {
-            if (file == null || file.Length == 0 || string.IsNullOrEmpty(id))
-                return BadRequest("No file uploaded.");
+            await _logger.WriteLogAsync("INFO", "მოთხოვნა დაიწყო", "upload");
 
-            string subFolder = file.ContentType.StartsWith("image") ? "image" : file.ContentType.StartsWith("video") ? "video"
-                             : (file.ContentType == "application/msword" ||
-                                file.ContentType == "application/vnd.openxmlformats-officedocument.wordprocessingml.document") ? "word"
-                             : 
-       file.ContentType == "application/pdf" ? "pdf" : "others" ;
+            if (file == null || file.Length == 0 || string.IsNullOrEmpty(id))
+            {
+                await _logger.WriteLogAsync("ERROR", $"ფაილის ატვირთვის დროს Request არასწორია: file=null ან id=null", "upload");
+                return BadRequest("ფაილი ვერ აიტვირთა.");
+            }
+
+            var currentTask = await _tasksRepository.GetByIdAsync(id);
+            if (currentTask == null)
+            {
+                await _logger.WriteLogAsync("ERROR", $"ფაილის ატვირთვის დროს ვერ მოიძებნა Task ID: {id}", "upload");
+                return BadRequest("ფაილის ატვირთვის დროს ბაზაზე ვერ მოიძებნა საქმე");
+            }
+
+            string subFolder = file.ContentType.StartsWith("image") ? "image" :
+                               file.ContentType.StartsWith("video") ? "video" :
+                               (file.ContentType == "application/msword" ||
+                                file.ContentType == "application/vnd.openxmlformats-officedocument.wordprocessingml.document") ? "word" :
+                               file.ContentType == "application/pdf" ? "pdf" : "others";
 
             var targetFolder = _fileService.GetTargetFolder(subFolder);
             var uniqueFileName = $"{Guid.NewGuid()}{Path.GetExtension(file.FileName)}";
             var filePath = Path.Combine(targetFolder, uniqueFileName);
-            var sizeInBytes = file.Length;
-            var sizeInKb = Math.Round(sizeInBytes / 1024.0, 2);
-            var sizeInMb = Math.Round(sizeInBytes / (1024.0 * 1024.0), 2);
-            var sizeInGb = Math.Round(sizeInBytes / (1024.0 * 1024.0 * 1024.0), 2);
-
-            string wholeSize;
-
-            if (sizeInBytes < 1024)
-                wholeSize = $"{sizeInBytes} B";
-            else if (sizeInKb < 1024)
-                wholeSize = $"{sizeInKb:F2} KB";
-            else if (sizeInMb < 1024)
-                wholeSize = $"{sizeInMb:F2} MB";
-            else
-                wholeSize = $"{sizeInGb:F2} GB";
-            var inGeorgiaType = subFolder == "video" ? "ვიდეო" : subFolder == "image" ? "სურათი" : "დოკუმენტი";
-            var iconColor = inGeorgiaType == "ვიდეო" ? "bg-purple-100 text-purple-600" : inGeorgiaType == "სურათი" ? "bg-teal-100 text-teal-600" : "bg-yellow-100 text-yellow-600";
-            var currentTask = await _tasksRepository.GetByIdAsync(id);
-            if (currentTask == null)
-                return BadRequest("We can't find that task");
 
             try
             {
@@ -430,39 +521,61 @@ namespace ASP.MongoDb.API.Controllers
             }
             catch (Exception ex)
             {
-                return StatusCode(500, $"File save failed: {ex.Message}");
+                await _logger.WriteLogAsync("ERROR", $"ფაილის შენახვის დროს მოხდა Exception: {ex.Message}", "upload");
+                return StatusCode(500, $"ფაილის შენახვის დროს მოხდა შეცდომა: {ex.Message}");
             }
 
+            string size;
+            double lengthInKb = file.Length / 1024.0;
+            double lengthInMb = lengthInKb / 1024.0;
+
+            if (lengthInMb >= 1)
+            {
+                size = $"{Math.Round(lengthInMb, 2)} MB";
+            }
+            else
+            {
+                size = $"{Math.Round(lengthInKb, 2)} KB";
+            }
             var georgiaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Georgian Standard Time");
             var georgiaTime = TimeZoneInfo.ConvertTime(DateTime.Now, georgiaTimeZone);
-
-            // ქართული თარიღის ფორმატი: "dddd, dd MMMM yyyy"
             var georgiaDateString = georgiaTime.ToString("dd MMMM yyyy", new CultureInfo("ka-GE"));
 
             var attachmentData = new TaskAttachedData
             {
-
                 timeSpan = DateTime.UtcNow,
-                type = inGeorgiaType,
+                type = subFolder == "video" ? "ვიდეო" : subFolder == "image" ? "სურათი" : "დოკუმენტი",
                 url = Path.Combine(subFolder, uniqueFileName).Replace("\\", "/"),
                 name = file.FileName,
                 identifyType = subFolder,
-                size = wholeSize,
+                size = size,
                 date = georgiaDateString,
-                iconColor = iconColor
+                iconColor = subFolder == "video" ? "bg-purple-100 text-purple-600" :
+                            subFolder == "image" ? "bg-teal-100 text-teal-600" : "bg-yellow-100 text-yellow-600"
             };
 
+            if (currentTask.taskAttachedData == null)
+            {
+                await _logger.WriteLogAsync("ERROR", $"ფაილის შენახვის დროს ვერ მოიძებნა currentTask.taskAttachedData", "upload");
+
+                return BadRequest("ფაილის შენახვის დროს მონაცემთა ბაზაში ვერ მოიძებნა currentTask.taskAttachedData");
+            }
             currentTask.taskAttachedData.Add(attachmentData);
 
             var userId = await getUserIdViaSessionToken();
             if (string.IsNullOrEmpty(userId))
-                return Unauthorized("User ID not found in session");
+            {
+                await _logger.WriteLogAsync("ERROR", $"ფაილის ატვირთვის დროს ვერ მოიძებნა UserId სესიის ტოკენიდან", "upload");
+                return Unauthorized("ფაილის ატვირთვის დროს სესიის აიდი ვერ მოიძებნა Cookie-ში");
+            }
 
             var userInfo = await _userRepository.GetByIdAsync(userId);
             if (userInfo == null)
-                return Unauthorized("User information not found");
+            {
+                await _logger.WriteLogAsync("ERROR", $"ფაილის ატვირთვის დროს ვერ მოიძებნა UserInfo UserId: {userId}", "upload");
+                return Unauthorized("ფაილის ატვირთვის დროს ვერ მოიძებნა მომხმარებელი ვის მიერაც იტვირთებოდა");
+            }
 
-           
             currentTask.dataLogs ??= new List<Tasks.TaskLogEntry>();
             currentTask.dataLogs.Add(new Tasks.TaskLogEntry
             {
@@ -473,81 +586,112 @@ namespace ASP.MongoDb.API.Controllers
                 description = "დოკუმენტის ან ფოტო/ვიდეო-ს ატვირთვა",
                 receiverName = "",
                 receiverId = "",
-                comment = $"{userInfo.fullname}-მა ატვირთა {file.FileName} ",
+                comment = $"{userInfo.fullname}-მა ატვირთა {file.FileName}",
                 imgUrl = userInfo.imgUrl
             });
 
             await _tasksRepository.UpdateAsync(id, currentTask);
 
+            await _logger.WriteLogAsync("SUCCESS", $"Task {id}-ში წარმატებით აიტვირთა ფაილი {file.FileName} მომხმარებლის {userId} მიერ", "upload");
 
             return Ok(new
             {
-                message = "დოკუმენტი დაემატა წარმატებით",
+                message = "დოკუმენტი ან ფოტო-ვიდეო დაემატა წარმატებით",
                 filePath = filePath,
                 attachments = currentTask.taskAttachedData
             });
-
         }
+
 
         /// ფაილის ჩამოტვირთვა შენახული URL-ის მიხედვით
         [HttpGet("download")]
         public async Task<IActionResult> DownloadFile([FromQuery] string url)
         {
+            await _logger.WriteLogAsync("INFO", "მოთხოვნა დაიწყო", "download");
+
             if (string.IsNullOrWhiteSpace(url))
-                return BadRequest("URL parameter is required.");
+            {
+                await _logger.WriteLogAsync("ERROR", $"ფაილის ჩამოტვირთვის დროს მიღებული url არის null ან ცარიელი", "download");
+                return BadRequest("ფაილის ჩამოტვირთვის დროს მიღებული url არის null ან ცარიელი.");
+            }
 
             var filePath = _fileService.GetFullFilePath(url);
 
             if (!System.IO.File.Exists(filePath))
-                return NotFound("File not found.");
+            {
+                await _logger.WriteLogAsync("ERROR", $"ფაილის ჩამოტვირთვის დროს ვერ მოიძებნა ფაილი: {url}", "download");
+                return NotFound($"ფაილის ჩამოტვირთვის დროს ვერ მოიძებნა ფაილი: {url}");
+            }
 
             var fileName = Path.GetFileName(url);
 
             try
             {
+                await _logger.WriteLogAsync("SUCCESS", $"ფაილი {fileName} წარმატებით ჩამოიტვირთა", "download");
                 return PhysicalFile(filePath, _fileService.GetContentType(filePath), fileName);
             }
             catch (Exception ex)
             {
-                return StatusCode(500, $"Download failed: {ex.Message}");
+                await _logger.WriteLogAsync("ERROR", $"ფაილის ჩამოტვირთვის დროს მოხდა Exception: {ex.Message}", "download");
+                return StatusCode(500, $"ფაილის ჩამოტვირთვის დროს მოხდა შეცდომა");
             }
         }
+
 
         /// კონკრეტული დოკუმენტის წაშლა დავალებიდან (ჯერ სერვერიდან, შემდეგ ბაზიდან)
         [HttpDelete("removeDocumentFromTask")]
         public async Task<IActionResult> RemoveSpecificDocumentFromTasks([FromQuery] string taskId, [FromQuery] int number, [FromQuery] string fileName)
         {
+            await _logger.WriteLogAsync("INFO", "მოთხოვნა დაიწყო", "removeDocumentFromTask");
+
             if (string.IsNullOrEmpty(taskId))
-                return BadRequest("TaskId was not provided correctly.");
+            {
+                await _logger.WriteLogAsync("ERROR", $"დოკუმენტის წაშლის დროს მიღებული taskId არის null ან ცარიელი", "removeDocumentFromTask");
+                return BadRequest("დოკუმენტის წაშლის დროს მიღებული taskId არის null ან ცარიელი.");
+            }
 
             var task = await _tasksRepository.GetByIdAsync(taskId);
             if (task == null)
-                return NotFound("We couldn't find a task with that Id.");
+            {
+                await _logger.WriteLogAsync("ERROR", $"დოკუმენტის წაშლის დროს ვერ მოიძებნა Task ID: {taskId}", "removeDocumentFromTask");
+                return NotFound("დოკუმენტის წაშლის დროს ვერ მოიძებნა Task ID");
+            }
 
             if (task.taskAttachedData == null || task.taskAttachedData.Count == 0)
-                return BadRequest("Task has no attachments.");
+            {
+                await _logger.WriteLogAsync("ERROR", $"Task {taskId}-ს არ აქვს attachment-ს", "removeDocumentFromTask");
+                return BadRequest($"Task {taskId}-ს არ აქვს attachment-ს.");
+            }
 
             if (number < 0 || number >= task.taskAttachedData.Count)
-                return BadRequest("Invalid index provided.");
+            {
+                await _logger.WriteLogAsync("ERROR", $"Task {taskId}-ში წაშლის დროს index {number} არასწორია", "removeDocumentFromTask");
+                return BadRequest($"Task {taskId}-ში წაშლის დროს index {number} არასწორია");
+            }
 
             var attachmentToDelete = task.taskAttachedData[number];
-
             if (string.IsNullOrEmpty(attachmentToDelete.url))
-                return BadRequest("Attachment URL is missing.");
+            {
+                await _logger.WriteLogAsync("ERROR", $"Task {taskId}-ში attachment URL ცარიელია", "removeDocumentFromTask");
+                return BadRequest($"Task {taskId}-ში attachment URL ცარიელია");
+            }
 
-            // Delete file physically
             bool fileDeleted = _fileService.DeleteFile(attachmentToDelete.url);
-
-            // Remove from DB
             task.taskAttachedData.RemoveAt(number);
 
             var userId = await getUserIdViaSessionToken();
             if (string.IsNullOrEmpty(userId))
-                return Unauthorized("User ID not found in session");
+            {
+                await _logger.WriteLogAsync("ERROR", $"დოკუმენტის წაშლის დროს ვერ მოიძებნა UserId სესიის ტოკენიდან", "removeDocumentFromTask");
+                return Unauthorized($"დოკუმენტის წაშლის დროს ვერ მოიძებნა UserId სესიის ტოკენიდან");
+            }
 
             var userInfo = await _userRepository.GetByIdAsync(userId);
             if (userInfo == null)
-                return Unauthorized("User information not found");
+            {
+                await _logger.WriteLogAsync("ERROR", $"დოკუმენტის წაშლის დროს ვერ მოიძებნა UserInfo UserId: {userId}", "removeDocumentFromTask");
+                return Unauthorized($"დოკუმენტის წაშლის დროს ვერ მოიძებნა UserInfo UserId: {userId}");
+            }
 
             var georgiaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Georgian Standard Time");
             var georgiaTime = TimeZoneInfo.ConvertTime(DateTime.Now, georgiaTimeZone);
@@ -559,33 +703,45 @@ namespace ASP.MongoDb.API.Controllers
                 timestamp = georgiaTime.ToString("M/d/yyyy, h:mm:ss tt"),
                 addedByName = userInfo.fullname,
                 addedById = userInfo.id,
-                description = "დოკუმენტის ან ფოტო/ვიდეო-ს წაშლა", // corrected description
+                description = "დოკუმენტის ან ფოტო/ვიდეო-ს წაშლა",
                 receiverName = "",
                 receiverId = "",
-                comment = $"{userInfo.fullname}-მა წაშალა {attachmentToDelete.name}", // ✅ use saved reference
+                comment = $"{userInfo.fullname}-მა წაშალა {attachmentToDelete.name}",
                 imgUrl = userInfo.imgUrl
             });
 
             await _tasksRepository.UpdateAsync(taskId, task);
 
+            await _logger.WriteLogAsync("SUCCESS", $"Task {taskId}-დან attachment {attachmentToDelete.name} წარმატებით წაიშალა UserId: {userId}-ის მიერ", "removeDocumentFromTask");
+
             return Ok(new
             {
-                message = "Document removed successfully",                             
+                message = "Document removed successfully",
                 fileDeletedSuccessfully = fileDeleted,
                 remainingAttachments = task.taskAttachedData
             });
         }
 
-        /// აბრუნებს დავალებასთან დაკავშირებულ ყველა დოკუმენტს
+
         [HttpGet("getTaskDocuments")]
         public async Task<IActionResult> GetTaskDocuments([FromQuery] string id)
         {
+            await _logger.WriteLogAsync("INFO", $"მოთხოვნა დაიწყო", "getTaskDocuments");
+
             if (string.IsNullOrEmpty(id))
-                return BadRequest("uknown problem (დაუკავშირდით დეველოპერს)");
+            {
+                await _logger.WriteLogAsync("ERROR", $"დოკუმენტების წამოღების დროს მიღებული id არის null ან ცარიელი", "getTaskDocuments");
+                return BadRequest("დოკუმენტების წამოღების დროს მიღებული id არის null ან ცარიელი");
+            }
 
             var task = await _tasksRepository.GetByIdAsync(id);
             if (task == null)
-                return BadRequest("საქმე ვერ მოიძებნა მონაცემთა ბაზაში");
+            {
+                await _logger.WriteLogAsync("ERROR", $"დოკუმენტების წამოღების დროს ვერ მოიძებნა Task ID: {id}", "getTaskDocuments");
+                return BadRequest($"დოკუმენტების წამოღების დროს ვერ მოიძებნა Task ID");
+            }
+
+            await _logger.WriteLogAsync("SUCCESS", $"Task {id}-ის attachments წარმატებით წამოიღეს", "getTaskDocuments");
 
             return Ok(new
             {
@@ -594,84 +750,140 @@ namespace ASP.MongoDb.API.Controllers
             });
         }
 
-        
+
         /// შიდა მეთოდი - აბრუნებს დავალებებს სტატუსის მიხედვით (გამოიყენება ზემოთ არსებული Get მეთოდებში)
         private async Task<IActionResult> GetFilteredTasksAsync(bool status, int skip, int take)
         {
-            Console.WriteLine(status);
+            var statusApiName = status == false ? "finished" : "onGoing";
+            await _logger.WriteLogAsync("INFO", "მოთხოვნა დაიწყო", statusApiName);
+
             var user = await GetValidUserAsync();
+            var statusInString = status == false ? "დამთავრებული საქმეების რეესტრში" : "მიმდინარე საქმეებში";
+
             if (user == null)
-                return Unauthorized("userId is missing");
+            {
+                await _logger.WriteLogAsync("ERROR", $"{statusInString} საქმეები ვერ წამოიღო იუზერების ვალიდურობის პრობლემა", $"{statusApiName}-");
+                return Unauthorized($"{statusInString} საქმეები ვერ წამოიღო იუზერების ვალიდურობის პრობლემა");
+            }
 
             var filterBuilder = Builders<Tasks>.Filter;
-            var filters = new List<FilterDefinition<Tasks>>();
-
-            filters.Add(filterBuilder.Eq("status", status));
+            var filters = new List<FilterDefinition<Tasks>>
+    {
+        filterBuilder.Eq("status", status)
+    };
 
             var combinedFilter = filterBuilder.And(filters);
 
-            var tasks = await _tasksRepository.GetPagedTasksAsync(combinedFilter, skip, take, $"level{user.level}");
-
-            var results = tasks.Select(t => new
+            try
             {
-                t.id,
-                t.workingCode,
-                t.convicted,
-                t.lawyer,
-                t.registerDate,
-                t.dataLogs,
-                t.statusIdentifier,
-                t.lawyerId
-            });
+                var tasks = await _tasksRepository.GetPagedTasksAsync(combinedFilter, skip, take, $"level{user.level}");
 
-            return Ok(results);
-        }
+                if (tasks == null || !tasks.Any())
+                {
+                    await _logger.WriteLogAsync("INFO", $"{statusInString} ჩანაწერები ვერ მოიძებნა", statusApiName);
+                    return Ok(new List<object>()); // ცარიელი ლისტი დავაბრუნოთ
+                }
 
+                var results = tasks.Select(t => new
+                {
+                    t.id,
+                    t.workingCode,
+                    t.convicted,
+                    t.lawyer,
+                    t.registerDate,
+                    t.dataLogs,
+                    t.statusIdentifier,
+                    t.lawyerId
+                });
 
-        /// SignalR-ის საშუალებით აგზავნის განახლების შეტყობინებას მითითებულ მომხმარებელთან
-        public async Task SendData(string userId)
-        {
-            if (string.IsNullOrEmpty(userId)) return;
-
-            var connectionId = NotificationHub.GetConnectionId(userId);
-            if (!string.IsNullOrEmpty(connectionId))
+                await _logger.WriteLogAsync("SUCCESS", $"{statusInString} მონაცემები წარმატებით წამოვიდა და ჩაიტვირთა", statusApiName);
+                return Ok(results);
+            }
+            catch (Exception ex)
             {
-                string uniqueId = Guid.NewGuid().ToString();
-                await _hubContext.Clients.Client(connectionId).SendAsync("ReceiveData", $"Update database - {uniqueId}");
+                await _logger.WriteLogAsync("ERROR", $"{statusInString} მონაცემების წამოღება ჩავარდა: {ex.Message}", statusApiName);
+                return StatusCode(500, $"{statusInString} მონაცემების წამოღება ვერ მოხერხდა");
             }
         }
 
-        /// აბრუნებს მომხმარებლის ID-ს სესიის ტოკენიდან (Redis-იდან)
+
+
+
         public async Task<string?> getUserIdViaSessionToken()
         {
+            await _logger.WriteLogAsync("INFO", "მოთხოვნა დაიწყო", "getUserIdViaSessionToken");
+
             var sessionToken = Request.Cookies["session-token"];
 
-            var hashedToken = TokenHelper.HashedThings(sessionToken);
-
             if (string.IsNullOrEmpty(sessionToken))
+            {
+                await _logger.WriteLogAsync("ERROR", "სესიის ტოკენი ვერ მოიძებნა Cookie-დან", "getUserIdViaSessionToken");
                 return null;
+            }
 
-            return await _redisExample.GetUserIdBySessionToken(hashedToken);
+            try
+            {
+                var hashedToken = TokenHelper.HashedThings(sessionToken);
+                var userId = await _redisExample.GetUserIdBySessionToken(hashedToken);
+
+                if (string.IsNullOrEmpty(userId))
+                {
+                    await _logger.WriteLogAsync("ERROR", "Redis-ში ვერ მოიძებნა UserId მოცემული sessionToken-ით", "getUserIdViaSessionToken");
+                    return null;
+                }
+
+                await _logger.WriteLogAsync("SUCCESS", $"UserId {userId} წარმატებით მოიძებნა sessionToken-ით", "getUserIdViaSessionToken");
+                return userId;
+            }
+            catch (Exception ex)
+            {
+                await _logger.WriteLogAsync("ERROR", $"getUserIdViaSessionToken Exception: {ex.Message}", "getUserIdViaSessionToken");
+                return null;
+            }
         }
+
 
         /// აბრუნებს ავტორიზებული მომხმარებლის სრულ ინფორმაციას
         public async Task<Users?> GetValidUserAsync()
         {
+            await _logger.WriteLogAsync("INFO", "მოთხოვნა დაიწყო", "GetValidUserAsync");
+
             var sessionToken = Request.Cookies["session-token"];
 
-
-
             if (string.IsNullOrEmpty(sessionToken))
+            {
+                await _logger.WriteLogAsync("ERROR", "Cookies-ში sessionToken ვერ მოიძებნა", "GetValidUserAsync");
                 return null;
-            
-            var hashedToken = TokenHelper.HashedThings(sessionToken);
+            }
 
-            var userId = await _redisExample.GetUserIdBySessionToken(hashedToken);
-            if (string.IsNullOrEmpty(userId))
+            try
+            {
+                var hashedToken = TokenHelper.HashedThings(sessionToken);
+                var userId = await _redisExample.GetUserIdBySessionToken(hashedToken);
+
+                if (string.IsNullOrEmpty(userId))
+                {
+                    await _logger.WriteLogAsync("ERROR", "Redis-ში ვერ მოიძებნა UserId sessionToken-ით", "GetValidUserAsync");
+                    return null;
+                }
+
+                var user = await _userRepository.GetByIdAsync(userId);
+                if (user == null)
+                {
+                    await _logger.WriteLogAsync("ERROR", $"UserId {userId} ვერ მოიძებნა მონაცემთა ბაზაში", "GetValidUserAsync");
+                    return null;
+                }
+
+                await _logger.WriteLogAsync("SUCCESS", $"UserId {userId} წარმატებით მოიძებნა და დაბრუნდა სრული ინფორმაცია", "GetValidUserAsync");
+                return user;
+            }
+            catch (Exception ex)
+            {
+                await _logger.WriteLogAsync("ERROR", $"GetValidUserAsync Exception: {ex.Message}", "GetValidUserAsync");
                 return null;
-
-            return await _userRepository.GetByIdAsync(userId);
+            }
         }
+
 
         public static class TokenHelper
         {
@@ -687,3 +899,20 @@ namespace ASP.MongoDb.API.Controllers
         }
     }
 }
+
+
+
+/// SignalR-ის საშუალებით აგზავნის განახლების შეტყობინებას მითითებულ მომხმარებელთან
+//public async Task SendData(string userId)
+//{
+//    if (string.IsNullOrEmpty(userId)) return;
+
+//    var connectionId = NotificationHub.GetConnectionId(userId);
+//    if (!string.IsNullOrEmpty(connectionId))
+//    {
+//        string uniqueId = Guid.NewGuid().ToString();
+//        await _hubContext.Clients.Client(connectionId).SendAsync("ReceiveData", $"Update database - {uniqueId}");
+//    }
+//}
+
+/// აბრუნებს მომხმარებლის ID-ს სესიის ტოკენიდან (Redis-იდან)

@@ -10,6 +10,7 @@ using System.Text;
 using System.Threading.Tasks;
 using static ASP.MongoDb.API.Controllers.TasksController;
 
+
 namespace ASP.MongoDb.API.SignalIR
 {
     public class NotificationHub : Hub

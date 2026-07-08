@@ -56,7 +56,7 @@
                 File.Delete(fullPath);
                 return true;
             }
-            catch (Exception ex)
+            catch 
             {
                 return false;
             }

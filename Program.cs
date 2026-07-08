@@ -39,7 +39,8 @@ builder.Services.Configure<FormOptions>(options =>
 
 // Register Repositories and Other Services
 builder.Services.AddScoped<LoginAttemptService>();
-builder.Services.AddScoped<LogService>();
+//builder.Services.AddScoped<LogService>(); // mongo Db logging
+
 builder.Services.AddScoped<UserRoles>();
 builder.Services.AddScoped<IFileService, FileService>();
 builder.Services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
@@ -101,7 +102,7 @@ app.UseCors("AllowFrontend");
 app.UseSession();  // Add session middleware
 app.UseHttpsRedirection();
 app.UseMiddleware<SessionAuthorizationMiddleware>(); // Custom session authorization middleware
-app.UseMiddleware<LoggingMiddleware>();
+app.UseMiddleware<LoggingMiddleware>(); // Middleware for Mongo Loggings
 
 // Map Controllers and Hubs
 app.MapControllers();
