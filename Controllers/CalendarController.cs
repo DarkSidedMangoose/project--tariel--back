@@ -119,7 +119,7 @@ public class CalendarController : ControllerBase
         if (nextEvent == null)
         {
             await _logger.WriteLogAsync("ERROR", " NextEvent ვერ მოიძებნა", "getNextEvent");
-            return NotFound("არ მოიძებნა რაიმე ივენთი.");
+            return NotFound("არ მოიძებნა რაიმე ღონისძიება.");
         }
 
         if (nextEvent?.date == null)

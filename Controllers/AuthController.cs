@@ -164,16 +164,39 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
     var users = await _userRepository.GetAllAsync();
     var user = users.FirstOrDefault(u => u.username == loginRequest.Username);
 
-    if (user == null || user.status == "არა აქტიური" || !BCrypt.Net.BCrypt.Verify(loginRequest.Password, user.passwordHash))
+    if (user == null || user.status == "არა აქტიური" )
     {
-        await _logger.WriteLogAsync("ERROR", $" ვერ მოიძებნა, არააქტიურია ან პაროლი არასწორია Username: {loginRequest.Username}", "login");
-        if (!BCrypt.Net.BCrypt.Verify(loginRequest.Password, user?.passwordHash ?? ""))
-            await attemptService.RegisterFailedAttemptAsync(loginRequest.Username);
+        await _logger.WriteLogAsync("ERROR", $" მომხმარებლის სახელი არასწორია Username: {loginRequest.Username}", "login");
+        
 
-        return Unauthorized("შეყვანილი User ან Password არასწორია");
+        return Unauthorized("შეყვანილი მომხმარებლის სახელი არასწორია");
     }
+            if (!BCrypt.Net.BCrypt.Verify(loginRequest.Password, user?.passwordHash ?? ""))
+            {
+                var key = $"login:attemplts:{loginRequest.Username}";
+                var data = await _cache.GetStringAsync(key);
+                var attempts = 4;
+                if (!string.IsNullOrEmpty(data))
+                {
+                    attempts -= int.Parse(data);
+                }
+                await attemptService.RegisterFailedAttemptAsync(loginRequest.Username);
+                
+               
 
-    if (user.id != null && user.email != null)
+                await _logger.WriteLogAsync("ERROR", $" პაროლი არასწორია დარჩენილია {data}/{attempts} Username: {loginRequest.Username}", "login");
+                if(attempts != 0)
+                {
+                return BadRequest($"მომხმარებლის პაროლი არასწორია დაბლოკვამდე დარჩენილია {attempts} ცდა");
+
+                }else
+                {
+                    await _cache.RemoveAsync(key);
+                    return BadRequest($"მომხმარებლი დაიბლოკა 15 წუთით");
+
+                }
+            }
+            if (user.id != null && user.email != null)
     {
         await CreateMfaCodeAndSetInRedis(user.id, user.email);
     }
@@ -281,8 +304,8 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
 
             var mail = new MailMessage("topuria2074@gmail.com", toEmail)
             {
-                Subject = "Your MFA Code",
-                Body = $"Your verification code is {code}"
+                Subject = "MFA Code",
+                Body = $"ვერიფიკაციის კოდი არის {code}"
             };
 
             await smtp.SendMailAsync(mail);
