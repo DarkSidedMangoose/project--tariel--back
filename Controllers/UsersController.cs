@@ -268,6 +268,8 @@ namespace ASP.MongoDb.API.Controllers
                 rating = userInfo.rating,
                 amountOfFinishedTasks = userInfo.amountOfFinishedTasks,
                 amountOfOnGoingTasks = userInfo.amountOfOnGoingTasks,
+                winTasks = userInfo.winTasks,
+                loseTasks = userInfo.loseTasks
             };
 
             await _logger.WriteLogAsync("SUCCESS", $" წარმატებით დაბრუნდა UserId: {userId}", "getUserInfoDetails");
@@ -380,6 +382,8 @@ namespace ASP.MongoDb.API.Controllers
             user.level = 1;
             user.status = "აქტიური";
             user.role = "lawyer";
+            user.winTasks = 0;
+            user.loseTasks = 0;
 
             await _repository.CreateAsync(user);
 

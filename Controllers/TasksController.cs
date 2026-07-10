@@ -3,6 +3,7 @@ using ASP.MongoDb.API.Models;
 using ASP.MongoDb.API.Repository;
 using ASP.MongoDb.API.Services;
 using ASP.MongoDb.API.SignalIR;
+using DocumentFormat.OpenXml.Office2016.Excel;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 using MongoDB.Bson;
@@ -28,6 +29,7 @@ namespace ASP.MongoDb.API.Controllers
         private readonly RedisExample _redisExample;
         private readonly IFileService _fileService;
         private readonly FileLogger _logger;
+        private readonly IGeorgianMapRepository _georgianMapRepository;
 
        
         public TasksController(
@@ -36,7 +38,9 @@ namespace ASP.MongoDb.API.Controllers
             IHubContext<NotificationHub> hubContext,
             RedisExample redisExample,
             IFileService fileService,
-            IConfiguration configuration)
+            IConfiguration configuration,
+            IGeorgianMapRepository georgianMapRepository
+            )
         {
             _hubContext = hubContext ?? throw new ArgumentNullException(nameof(hubContext));
             _userRepository = userRepository ?? throw new ArgumentNullException(nameof(userRepository));
@@ -45,6 +49,7 @@ namespace ASP.MongoDb.API.Controllers
             _fileService = fileService ?? throw new ArgumentNullException(nameof(fileService));
             _fileService = fileService ?? throw new ArgumentNullException(nameof(fileService));
             _logger = new FileLogger(configuration, "TasksAPI") ?? throw new ArgumentNullException(nameof(configuration));
+            _georgianMapRepository = georgianMapRepository;
         }
 
         [HttpGet("finished")]
@@ -166,7 +171,8 @@ namespace ASP.MongoDb.API.Controllers
                     t.lawyer,
                     t.dataLogs,
                     t.statusIdentifier,
-                    t.lawyerId
+                    t.lawyerId,
+                    t.region
                 });
 
 
@@ -252,16 +258,110 @@ namespace ASP.MongoDb.API.Controllers
                     await _logger.WriteLogAsync("ERROR", $"მომხმარებელი ვერ მოიძებნა ბაზაზე", "endTask");
                     return BadRequest("მონაცემთა ბაზაში ვერ მოიძებნა მომხმარებელი");
                 }
+
+             
+
+                if (overtaskRequest.result == "მოვიგეთ")
+                {
+                    var ratingString = lawyerUser.rating; // "5.0
+
+                    // გადააქციე double‑ად
+                    if (ratingString != "5.0")
+                    {
+
+                        if (double.TryParse(ratingString, out double ratingValue))
+                        {
+                       
+
+                            ratingValue += 0.1;
+
+                            // ისევ string‑ად, ორი ათწილადი
+                            string formatted = ratingValue.ToString("F1");
+                            lawyerUser.rating = formatted;
+                        }
+                    }
+                    lawyerUser.winTasks += 1;
+                }else if(overtaskRequest.result == "წავაგეთ")
+                {
+                    var ratingString = lawyerUser.rating; // "5.0
+
+                    if (double.TryParse(ratingString, out double ratingValue))
+                    {
+
+
+                        ratingValue -= 0.1;
+
+                        // ისევ string‑ად, ორი ათწილადი
+                        string formatted = ratingValue.ToString("F1");
+                        lawyerUser.rating = formatted;
+                    }
+                    lawyerUser.loseTasks += 1;
+                }
                 lawyerUser.amountOfOnGoingTasks -= 1;
                 lawyerUser.amountOfFinishedTasks += 1;
                 await _userRepository.UpdateAsync(taskById.lawyerId, lawyerUser);
 
                 taskById.status = false;
                 taskById.timeSpan = DateTime.UtcNow;
-                taskById.statusIdentifier = "დამთავრებული";
+                taskById.statusIdentifier = overtaskRequest.result == "მოვიგეთ" ? "მოგებული" : overtaskRequest.result == "წავაგეთ" ? "წაგებული" : overtaskRequest.result;
                 await _tasksRepository.UpdateAsync(overtaskRequest.taskId, taskById);
 
                 await _logger.WriteLogAsync("SUCCESS", $"Task {taskId} წარმატებით დასრულდა იუზერის {userId} მიერ", "endTask");
+
+                var GeorgianMapState = await _georgianMapRepository.GetAllAsync();
+                var first = GeorgianMapState.FirstOrDefault();
+                if (first != null && first.id != null)
+                {
+
+                    first.amountOfOnGoingAll -= 1;
+                    first.amountOfOnFinishedAll += 1;
+                    if (overtaskRequest.result == "მოვიგეთ")
+                    {
+                        first.amountOfFWonAll += 1;
+                    }else
+                    
+                    {
+                        first.amountOfLoseAll += 1;
+                    }
+
+                    await _logger.WriteLogAsync("SUCCESS", $"დასრულებული საქმეები წარმატებით განახლდა", "addNewTask");
+
+                    if (taskById.region!= null)
+                    {
+                        var regionInfo = first.datasOfRegions?.FirstOrDefault(r => r.region == taskById.region);
+
+                        if (regionInfo != null)
+                        {
+
+                            regionInfo.onGoingTasks -= 1;
+                            regionInfo.finishedTasks += 1;
+                            if(overtaskRequest.result == "მოვიგეთ")
+                            {
+                                regionInfo.win += 1;
+                            }else
+                            {
+                                regionInfo.lose += 1;
+                            }
+                            await _logger.WriteLogAsync("SUCCESS", $"{regionInfo.region}-ს ინფორმაცია რუკაში განახლდა წარმატებით", "endTask");
+                        }
+                        else
+                        {
+                            await _logger.WriteLogAsync("ERROR", $"regionInfo არის null, ამიტომ ვერ განახლდა რუკის მონაცემები", "endTask");
+
+                        }
+                    }
+                    else
+                    {
+                        await _logger.WriteLogAsync("ERROR", $"request.FirstArgument.addNew არის null, შესაბამისად ვერ მივიღეთ რეგიონი რათა ამ რეგიონის მიმდინარე საქმეები გაზრდილიყო", "endTask");
+
+                    }
+                    await _georgianMapRepository.UpdateAsync(first.id, first);
+                }
+                else
+                {
+                    await _logger.WriteLogAsync("ERROR", $"first != null ან first.id != null გამოასწორე", "endTask");
+
+                }
 
                 return Ok("დავალება წარმატებით გადავიდა დასრულებული საქმეების რეესტრში");
             }
@@ -336,7 +436,6 @@ namespace ASP.MongoDb.API.Controllers
 
                 taskById.status = true;
                 taskById.timeSpan = DateTime.UtcNow;
-                taskById.statusIdentifier = "აღდგენილი";
 
                 var lawyerUser = await _userRepository.GetByIdAsync(taskById.lawyerId);
                 if(lawyerUser == null)
@@ -347,6 +446,115 @@ namespace ASP.MongoDb.API.Controllers
                 lawyerUser.amountOfFinishedTasks -= 1;
                 lawyerUser.amountOfOnGoingTasks += 1;
 
+               
+
+                var GeorgianMapState = await _georgianMapRepository.GetAllAsync();
+                var first = GeorgianMapState.FirstOrDefault();
+                if (first != null && first.id != null)
+                {
+
+                    first.amountOfOnGoingAll += 1;
+                    first.amountOfOnFinishedAll -= 1;
+                    if (taskById.statusIdentifier == "მოგებული")
+                    {
+                        var ratingString = lawyerUser.rating; // "5.0
+
+                        // გადააქციე double‑ად
+                        if (ratingString == "5.0")
+                        {
+
+                            
+                        }else if (ratingString != "5.0") 
+                        {
+
+                            if (double.TryParse(ratingString, out double ratingValue))
+                            {
+
+
+                                ratingValue -= 0.1;
+
+                                // ისევ string‑ად, ორი ათწილადი
+                                string formatted = ratingValue.ToString("F1");
+                                lawyerUser.rating = formatted;
+                            }
+                        }
+
+
+                        lawyerUser.winTasks -= 1;
+
+                        first.amountOfFWonAll -= 1;
+                    }
+                    else 
+
+                    {
+                        var ratingString = lawyerUser.rating;
+
+                        // გადააქციე double‑ად
+                        
+
+                            if (double.TryParse(ratingString, out double ratingValue))
+                            {
+
+
+                                ratingValue += 0.1;
+                                if(ratingValue > 5.0)
+                            {
+                                ratingValue = 5.0;
+                            }
+
+                                // ისევ string‑ად, ორი ათწილადი
+                                string formatted = ratingValue.ToString("F1");
+                                lawyerUser.rating = formatted;
+                            }
+
+
+
+                        lawyerUser.loseTasks -= 1;
+                        first.amountOfLoseAll -= 1;
+                    }
+
+                    await _logger.WriteLogAsync("SUCCESS", $"რუკაში წარმატებით დაუბრუნდა ძველ მონაცემებს რაც იყო საქმის აღდგენამდე", "recoverTask");
+
+                    if (taskById.region != null)
+                    {
+                        var regionInfo = first.datasOfRegions?.FirstOrDefault(r => r.region == taskById.region);
+
+                        if (regionInfo != null)
+                        {
+
+                            regionInfo.onGoingTasks += 1;
+                            regionInfo.finishedTasks -= 1;
+                            if (taskById.statusIdentifier == "მოგებული")
+
+                            {
+                                regionInfo.win -= 1;
+                            }
+                            else
+                            {
+                                regionInfo.lose -= 1;
+                            }
+                            await _logger.WriteLogAsync("SUCCESS", $"{regionInfo.region}-ს ინფორმაცია რუკაში განახლდა წარმატებით", "recoverTask");
+                        }
+                        else
+                        {
+                            await _logger.WriteLogAsync("ERROR", $"regionInfo არის null, ამიტომ ვერ განახლდა რუკის მონაცემები", "recoverTask");
+
+                        }
+                    }
+                    else
+                    {
+                        await _logger.WriteLogAsync("ERROR", $"request.FirstArgument.addNew არის null, შესაბამისად ვერ მივიღეთ რეგიონი რათა ამ რეგიონის მიმდინარე საქმეები გაზრდილიყო", "recoverTask");
+
+                    }
+                    await _georgianMapRepository.UpdateAsync(first.id, first);
+                }
+                else
+                {
+                    await _logger.WriteLogAsync("ERROR", $"first != null ან first.id != null გამოასწორე", "recoverTask");
+
+                }
+
+                taskById.statusIdentifier = "აღდგენილი";
                 await _userRepository.UpdateAsync(taskById.lawyerId, lawyerUser);
                 await _tasksRepository.UpdateAsync(overtaskRequest.taskId, taskById);
 
@@ -421,12 +629,14 @@ namespace ASP.MongoDb.API.Controllers
                 }
                 await _userRepository.UpdateAsync(receiverUser.id, receiverUser);
 
+                Console.WriteLine($"{task.addNew.region}");
                 var wholeData = new Tasks
                 {
                     workingCode = task.addNew.workingCode,
                     convicted = task.addNew.convicted,
                     lawyer = task.addNew.lawyer,
                     registerDate = georgiaTime.ToString("yyyy-MM-dd"),
+                    region = task.addNew.region,
                     status = true,
                     taskAttachedData = [],
                     lawyerId = request.thirdArgument,
@@ -449,7 +659,44 @@ namespace ASP.MongoDb.API.Controllers
             }
                 };
 
+
                 await _tasksRepository.CreateAsync(wholeData!);
+
+                var GeorgianMapState = await _georgianMapRepository.GetAllAsync();
+                var first = GeorgianMapState.FirstOrDefault();
+                if(first != null && first.id != null)
+                {
+
+                first.amountOfOnGoingAll += 1;
+                    await _logger.WriteLogAsync("SUCCESS", $"სულ მიმდინარე საქმეები განახლდა და გახდა {first.amountOfOnGoingAll}", "addNewTask");
+
+                    if (request.FirstArgument.addNew != null)
+                    {
+                        var regionInfo = first.datasOfRegions?.FirstOrDefault(r => r.region == request.FirstArgument.addNew.region);
+
+                        if (regionInfo != null)
+                        {
+
+                            regionInfo.onGoingTasks += 1;
+                            await _logger.WriteLogAsync("SUCCESS", $"{regionInfo.region}-ს რეგიონში მიმდინარე საქმეები გაიზარდა ერთით და გახდა {regionInfo.onGoingTasks}", "addNewTask");
+                        }else
+                        {
+                            await _logger.WriteLogAsync("ERROR", $"regionInfo არის null, ამიტომ ვერ გაიზარდა მიმდინარე რეგიონის მიმდინარე საქმეები", "addNewTask");
+
+                        }
+                    } else
+                    {
+                            await _logger.WriteLogAsync("ERROR", $"request.FirstArgument.addNew არის null, შესაბამისად ვერ მივიღეთ რეგიონი რათა ამ რეგიონის მიმდინარე საქმეები გაზრდილიყო", "addNewTask");
+
+                    }
+                await _georgianMapRepository.UpdateAsync(first.id, first);
+                }else
+                {
+                    await _logger.WriteLogAsync("ERROR", $"first != null ან first.id != null გამოასწორე", "addNewTask");
+
+                }
+
+
 
                 await _logger.WriteLogAsync("SUCCESS", $"ახალი Task წარმატებით დაემატა UserId: {user.id} → ReceiverId: {receiverUser.id}", "addNewTask");
 
@@ -793,7 +1040,8 @@ namespace ASP.MongoDb.API.Controllers
                     t.registerDate,
                     t.dataLogs,
                     t.statusIdentifier,
-                    t.lawyerId
+                    t.lawyerId,
+                    t.region
                 });
 
                 await _logger.WriteLogAsync("SUCCESS", $"{statusInString} მონაცემები წარმატებით წამოვიდა და ჩაიტვირთა", statusApiName);

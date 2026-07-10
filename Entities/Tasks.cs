@@ -12,6 +12,7 @@ namespace ASP.MongoDb.API.Entities
         public string? id { get; set; }
 
         
+        
         public string? workingCode { get; set; }
        
         public string? convicted { get; set; }
@@ -27,6 +28,8 @@ namespace ASP.MongoDb.API.Entities
         public string? statusIdentifier { get; set; }
         public List<TaskLogEntry>? dataLogs { get; set; } = new List<TaskLogEntry>();
         public string? lawyerId { get; set; }
+
+        public string? region { get; set; }
    
 
 

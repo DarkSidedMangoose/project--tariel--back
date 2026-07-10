@@ -46,6 +46,9 @@ namespace ASP.MongoDb.API.Entities
         public string? position { get; set; }
         public int level { get; set; }
         public string? imgUrl { get; set; }
+        
+        public Int32? winTasks { get; set; }
+        public Int32? loseTasks { get; set; }
 
         [BsonIgnore]  
         // ✅ don’t serialize file

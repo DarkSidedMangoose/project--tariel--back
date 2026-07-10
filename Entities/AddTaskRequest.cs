@@ -32,6 +32,11 @@ namespace ASP.MongoDb.API.Entities
         [StringLength(20, MinimumLength = 8, ErrorMessage = "მომხმარებლის სახელი უნდა იყოს მინიმუმ 8 და მაქსიმუმ 20 ასო")]
         [RegularExpression(@"^[\u10A0-\u10FF\s]+$", ErrorMessage = "მხოლოდ ქართული ასოები და გამოტოვება დაშვებულია")]
         public string lawyer { get; set; }
+
+        [Required(ErrorMessage = "რეგიონი აუცილებელია")]
+        [StringLength(40, MinimumLength = 4, ErrorMessage = "რეგიონი უნდა იყოს მინიმუმ 4 და მაქსიმუმ 29 ასო")]
+        [RegularExpression(@"^[\u10A0-\u10FF\s-]+$",ErrorMessage = "მხოლოდ ქართული ასოები, გამოტოვება და დეფისი დაშვებულია")]
+        public string region { get; set; }
     
     }
 
