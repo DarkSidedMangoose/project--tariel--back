@@ -43,6 +43,7 @@ builder.Services.AddScoped<LoginAttemptService>();
 
 builder.Services.AddScoped<UserRoles>();
 builder.Services.AddScoped<IFileService, FileService>();
+builder.Services.AddScoped<ISessionRepository, SessionRepository>();
 builder.Services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
 builder.Services.AddScoped<IGenerateFilesRepository, GenerateFilesRepository>();
 builder.Services.AddScoped<IUserRepository, UserRepository>();
@@ -69,6 +70,9 @@ builder.Services.AddSingleton<MongoClient>(sp =>
     var settings = sp.GetRequiredService<IOptions<MongoDbSettings>>().Value;
     return new MongoClient(settings.ConnectionString);
 });
+
+// for detect active users
+builder.Services.AddHostedService<HeartbeatService>();
 
 
 // Add Controllers
@@ -108,7 +112,7 @@ app.UseMiddleware<LoggingMiddleware>(); // Middleware for Mongo Loggings
 // Map Controllers and Hubs
 app.MapControllers();
 app.MapHub<NotificationHub>("/notificationHub");
-app.MapHub<LogHub>("/logHub");
+//app.MapHub<LogHub>("/logHub");
 
 // Enable Swagger in Development
 if (app.Environment.IsDevelopment())
