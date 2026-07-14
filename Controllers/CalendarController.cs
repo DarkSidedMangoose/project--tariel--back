@@ -1,9 +1,9 @@
 ﻿using ASP.MongoDb.API.Entities;
 using ASP.MongoDb.API.Repository;
-using Microsoft.AspNetCore.Mvc;
 using ASP.MongoDb.API.Services;
-
+using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
+using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 
 [Route("api/[controller]")]
@@ -119,7 +119,7 @@ public class CalendarController : ControllerBase
         if (nextEvent == null)
         {
             await _logger.WriteLogAsync("ERROR", " NextEvent ვერ მოიძებნა", "getNextEvent");
-            return NotFound("არ მოიძებნა რაიმე ღონისძიება.");
+            return NotFound("არ მოიძებნა შემდეგი ღონისძიება.");
         }
 
         if (nextEvent?.date == null)
@@ -143,6 +143,82 @@ public class CalendarController : ControllerBase
         }
     }
 
+
+    public class RemoveEventRequest { 
+    
+    public string eventId { get; set; }
+    }
+
+    [HttpPost("removeEvent")]
+    public async Task<IActionResult> RemoveEvent([FromBody] RemoveEventRequest eventId)
+    {
+        await _logger.WriteLogAsync("INFO", "RemoveAsync started", "removeEvent");
+
+        try
+        {
+            Console.WriteLine(eventId);
+            await _calendarRepository.DeleteAsync(eventId.eventId);
+            await _logger.WriteLogAsync("SUCCESS", "Finished Succesfully", "removeEvent");
+
+            return Ok("ღონისძიება წარმატებით წაიშალა");
+        }
+        catch {
+            await _logger.WriteLogAsync("ERROR", "Event Doesnt Remove", "removeEvent");
+
+           return BadRequest("There was Problem");
+        }
+    }
+
+    public class UpdateEventInterface { 
+    public string taskId { get; set; }
+        public CalendarEvent arg { get; set; }
+
+    }
+
+
+    [HttpPost("updateEvent")]
+    public async Task<IActionResult> UpdateEvent([FromBody] UpdateEventInterface eventProps)
+    {
+        await _logger.WriteLogAsync("INFO", "UpdateAsync started", "updateEvent");
+
+        Console.WriteLine("=== Incoming UpdateEvent Request ===");
+        Console.WriteLine($"TaskId: {eventProps.taskId}");
+        Console.WriteLine($"Arg: {System.Text.Json.JsonSerializer.Serialize(eventProps.arg)}");
+
+        if (!ModelState.IsValid)
+        {
+            var errors = ModelState.Values.SelectMany(v => v.Errors)
+                                          .Select(e => e.ErrorMessage);
+            return BadRequest(string.Join("; ", errors));
+        }
+
+        try
+        {
+            if (eventProps.arg?.date.HasValue == true)
+            {
+                var dt = eventProps.arg.date.Value;
+                if (dt.Kind == DateTimeKind.Unspecified)
+                {
+                    eventProps.arg.date = DateTime.SpecifyKind(dt, DateTimeKind.Utc);
+                }
+            }
+
+            // აქ გამოვიძახოთ ახალი მეთოდი
+            await _calendarRepository.UpdateAsyncCalendar(eventProps.taskId, eventProps.arg);
+
+            await _logger.WriteLogAsync("SUCCESS", "Finished Successfully", "updateEvent");
+            return Ok("ღონისძიება წარმატებით განახლდა");
+        }
+        catch (Exception ex)
+        {
+            await _logger.WriteLogAsync("ERROR", $"Event Doesn't Update: {ex.Message}", "updateEvent");
+            return BadRequest("ღონისძიება ვერ განახლდა");
+        }
+    }
+
+
+
+
     [HttpGet("getPreviousEvent")]
     public async Task<IActionResult> GetPreviousEvent([FromQuery] DateTime referenceDate)
     {
@@ -155,8 +231,8 @@ public class CalendarController : ControllerBase
 
         if (prevEvent == null)
         {
-            await _logger.WriteLogAsync("ERROR", " წინა ივენთი ვერ მოიძებნა", "getPreviousEvent");
-            return NotFound("არ მოიძებნა რაიმე ღონისძიება.");
+            await _logger.WriteLogAsync("ERROR", " Cannot find previous Event", "getPreviousEvent");
+            return NotFound("არ მოიძებნა წინა ღონისძიება.");
         }
 
         if (prevEvent?.date == null)

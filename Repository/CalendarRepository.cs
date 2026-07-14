@@ -2,19 +2,18 @@
 using ASP.MongoDb.API.Settings;
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
-using System.Globalization;
 
 namespace ASP.MongoDb.API.Repository
 {
-    
-        public interface ICalendarRepository : IRepository<CalendarEvent>
-        {
+    public interface ICalendarRepository : IRepository<CalendarEvent>
+    {
         Task<CalendarEvent?> GetNextEventAsync(DateTime referenceDate);
         Task<CalendarEvent?> GetPreviousEventAsync(DateTime referenceDate);
         Task<List<CalendarEvent>> GetEventsInRangeAsync(DateTime start, DateTime end);
 
+        // აქ არაფერს ვაბრუნებთ, უბრალოდ Task
+        Task UpdateAsyncCalendar(string id, CalendarEvent entity);
     }
-
 
     public class CalendarRepository : Repository<CalendarEvent>, ICalendarRepository
     {
@@ -40,10 +39,7 @@ namespace ASP.MongoDb.API.Repository
 
         public async Task<CalendarEvent?> GetPreviousEventAsync(DateTime referenceDate)
         {
-            // Find events with a date less than the reference
             var filter = Builders<CalendarEvent>.Filter.Lt(e => e.date, referenceDate);
-
-            // Sort descending so the most recent before referenceDate comes first
             var sort = Builders<CalendarEvent>.Sort.Descending(e => e.date);
 
             return await _calendarCollection
@@ -51,6 +47,7 @@ namespace ASP.MongoDb.API.Repository
                 .Sort(sort)
                 .FirstOrDefaultAsync();
         }
+
         public async Task<List<CalendarEvent>> GetEventsInRangeAsync(DateTime start, DateTime end)
         {
             var filter = Builders<CalendarEvent>.Filter.And(
@@ -63,7 +60,23 @@ namespace ASP.MongoDb.API.Repository
                 .SortBy(e => e.date)
                 .ToListAsync();
         }
+
+        // მთავარი UpdateAsyncCalendar
+        public async Task UpdateAsyncCalendar(string id, CalendarEvent entity)
+        {
+            var filter = Builders<CalendarEvent>.Filter.Eq(x => x.id, id);
+
+            var update = Builders<CalendarEvent>.Update
+                .Set(x => x.title, entity.title)
+                .Set(x => x.time, entity.time)
+                .Set(x => x.location, entity.location)
+                .Set(x => x.color, entity.color)
+                .Set(x => x.date, entity.date)
+                .Set(x => x.day, entity.day)
+                .Set(x => x.duration, entity.duration)
+                .Set(x => x.startHour, entity.startHour);
+
+            await _calendarCollection.UpdateOneAsync(filter, update);
+        }
     }
-
-
 }

@@ -15,7 +15,7 @@ public class HeartbeatService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        //თავიდანვე Ping გავაგზავნოთ
+        // Ping ყოველ 30 წამში
         while (!stoppingToken.IsCancellationRequested)
         {
             Console.WriteLine("ping sent");
@@ -24,8 +24,8 @@ public class HeartbeatService : BackgroundService
             var now = DateTime.UtcNow;
             foreach (var kvp in NotificationHub.GetActiveConnections())
             {
-                // Timeout 5 წუთი, რომ ზედმეტი false disconnect არ მოხდეს
-                if ((now - kvp.Value) > TimeSpan.FromMinutes(5))
+                // Timeout 2 წუთი
+                if ((now - kvp.Value) > TimeSpan.FromMinutes(2))
                 {
                     using var scope = _scopeFactory.CreateScope();
                     var sessionRepo = scope.ServiceProvider.GetRequiredService<ISessionRepository>();
@@ -34,8 +34,8 @@ public class HeartbeatService : BackgroundService
                 }
             }
 
-            // შემდეგი Ping‑ამდე დაველოდოთ 1 წუთს
-            await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken);
+            // შემდეგი Ping‑ამდე დაველოდოთ 30 წამს
+            await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
         }
     }
 
@@ -43,32 +43,32 @@ public class HeartbeatService : BackgroundService
     {
         Console.WriteLine($"ConnectionIdInInactive = {connectionId}");
 
-        var today = DateTime.UtcNow.Date;
+        var georgianTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
+        var georgianNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, georgianTimeZone);
+        var todayGeorgianDate = georgianNow.Date;
+
         var allSession = await sessionRepository.GetAllAsync();
-        var todaySession = allSession?.LastOrDefault(s => s.day.Date == today);
+        var todaySession = allSession?.LastOrDefault(s =>
+            TimeZoneInfo.ConvertTimeFromUtc(s.day, georgianTimeZone).Date == todayGeorgianDate);
 
         if (todaySession != null)
         {
-            foreach (var userSession in todaySession.CurrentDaySessions)
+            var userSession = todaySession.CurrentDaySessions
+                .FirstOrDefault(s => s.connectionId == connectionId);
+
+            if (userSession != null)
             {
-                var sessionRecord = userSession.userSessions
-                    .FirstOrDefault(s => s.connectionId == connectionId);
+                userSession.status = false;
+                userSession.whenDisconnected = georgianNow.ToString("HH:mm:ss");
 
-                if (sessionRecord != null)
-                {
-                    var georgianTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
-                    var georgianNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, georgianTimeZone);
+                Console.WriteLine($"Updating MongoDB for connection {connectionId}");
 
-                    sessionRecord.status = false;
-                    sessionRecord.whenDisconnected = georgianNow.ToString("HH:mm:ss");
+                NotificationHub.RemoveConnection(connectionId);
 
-                    Console.WriteLine($"Updating MongoDB for connection {connectionId}");
+                await sessionRepository.UpdateAsync(todaySession.id, todaySession);
 
-                    // ❗ HeartbeatTracker‑იდან წაშლა
-                    NotificationHub.RemoveConnection(connectionId);
-
-                    await sessionRepository.UpdateAsync(todaySession.id, todaySession);
-                }
+                // ❗ აქაც ვაგზავნით Admin ჯგუფში
+                await _hubContext.Clients.Group("Admins").SendAsync("UsersUpdate");
             }
         }
     }

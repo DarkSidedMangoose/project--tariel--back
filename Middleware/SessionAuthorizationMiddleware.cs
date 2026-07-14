@@ -55,7 +55,6 @@ public class SessionAuthorizationMiddleware
             return;
         }
 
-        Console.WriteLine("checked");
         await _next(context);
     }
 

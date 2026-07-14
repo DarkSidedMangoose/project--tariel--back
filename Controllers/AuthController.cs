@@ -2,8 +2,12 @@
 using ASP.MongoDb.API.Entities;
 using ASP.MongoDb.API.Repository;
 using ASP.MongoDb.API.Services;
+using ASP.MongoDb.API.SignalIR;
+using Google.Protobuf;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Caching.Distributed;
+using MongoDB.Driver.Core.Connections;
 using System.Net;
 using System.Net.Mail;
 using System.Security.Cryptography;
@@ -20,13 +24,18 @@ namespace ASP.MongoDb.API.Controllers
         private readonly IConfiguration _configuration; // For accessing the secret key
         private readonly IDistributedCache _cache;
         private readonly FileLogger _logger;
+        private readonly IHubContext<NotificationHub> _hubContext;
+        private readonly ISessionRepository _sessionRepository;
 
-        public AuthController(IUserRepository userRepository, IConfiguration configuration, IDistributedCache cache, IConfiguration configurationLogger)
+
+        public AuthController(IUserRepository userRepository, IConfiguration configuration, IDistributedCache cache, IConfiguration configurationLogger, IHubContext<NotificationHub>  hubContext, ISessionRepository sessionRepository)
         {
             _userRepository = userRepository ?? throw new ArgumentNullException(nameof(userRepository));
             _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
             _cache = cache ?? throw new ArgumentNullException(nameof(cache));
             _logger = new FileLogger(configurationLogger, "AuthApi");
+            _hubContext = hubContext;
+            _sessionRepository = sessionRepository;
         }
         [HttpPost("eraseSessionToken")]
         public async Task<IActionResult> EraseSessionToken([FromServices] IDistributedCache cache)
@@ -60,6 +69,69 @@ namespace ASP.MongoDb.API.Controllers
 
             await _logger.WriteLogAsync("SUCCESS", $" წარმატებით წაიშალა UserId: {userId}", "eraseSessionToken");
             return Ok(new { message = "სესიის ტოკენი წაიშალა წარმატებით Redis-დან და Cookie-დან" });
+        }
+
+
+
+        public class OutUnauthorizedSessions
+        {
+            public string userId { get; set; }
+            public string sessionId { get; set; }
+        }
+
+        [HttpPost("outUnauthorizedSession")]
+        public async Task<IActionResult> OutUnauthorizedSession([FromBody] OutUnauthorizedSessions info)
+        {
+
+            if (info != null)
+            {
+                if(info.userId == null)
+                {
+                    return BadRequest("ვერ მოხერხდა userId-ს მიღება");
+                }else if(info.sessionId == null)
+                {
+                    return BadRequest("მომხმარებლის სესიის აიდი ვერ მივიღეთ");
+                }
+            var user = await _userRepository.GetByIdAsync(info.userId);
+                if(user == null)
+                {
+                    return BadRequest("მომხმარებლის ინფორმაციის წამოღება ბაზიდან ვერ მოხერხდა");
+                }
+            user.status = "არა აქტიური";
+
+                await _userRepository.UpdateAsync(user.id, user);
+            await _hubContext.Clients.Client(info.sessionId).SendAsync("forceLogout");
+
+                var georgianTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
+                var georgianNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, georgianTimeZone);
+                var todayGeorgianDate = georgianNow.Date;
+
+                var allSession = await _sessionRepository.GetAllAsync();
+                var todaySession = allSession?.LastOrDefault(s =>
+                    TimeZoneInfo.ConvertTimeFromUtc(s.day, georgianTimeZone).Date == todayGeorgianDate);
+
+                if (todaySession != null)
+                {
+                    var userSession = todaySession.CurrentDaySessions
+                        .FirstOrDefault(s => s.connectionId == info.sessionId);
+
+                    if (userSession != null)
+                    {
+                        userSession.status = false;
+                        userSession.whenDisconnected = georgianNow.ToString("HH:mm:ss");
+
+                        Console.WriteLine($"Updating MongoDB for connection {info.sessionId}");
+
+                        NotificationHub.RemoveConnection(info.sessionId);
+
+                        await _sessionRepository.UpdateAsync(todaySession.id, todaySession);
+
+                        // ❗ აქაც ვაგზავნით Admin ჯგუფში
+                        await _hubContext.Clients.Group("Admins").SendAsync("UsersUpdate");
+                    }
+                }
+            }
+            return Ok("yes");
         }
 
         [HttpGet("LogOut")]
@@ -164,14 +236,18 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
     var users = await _userRepository.GetAllAsync();
     var user = users.FirstOrDefault(u => u.username == loginRequest.Username);
 
-    if (user == null || user.status == "არა აქტიური" )
+    if (user == null )
     {
         await _logger.WriteLogAsync("ERROR", $" მომხმარებლის სახელი არასწორია Username: {loginRequest.Username}", "login");
         
 
         return Unauthorized("შეყვანილი მომხმარებლის სახელი არასწორია");
     }
-            if (!BCrypt.Net.BCrypt.Verify(loginRequest.Password, user?.passwordHash ?? ""))
+    if (user.status == "არა აქტიური")
+            {
+                return Unauthorized("მომხმარებელი დაბლოკილია მიმართეთ ადმინს");
+            }
+                if (!BCrypt.Net.BCrypt.Verify(loginRequest.Password, user?.passwordHash ?? ""))
             {
                 var key = $"login:attemplts:{loginRequest.Username}";
                 var data = await _cache.GetStringAsync(key);
