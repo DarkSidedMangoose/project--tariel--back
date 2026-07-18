@@ -732,58 +732,63 @@ namespace ASP.MongoDb.API.Controllers
         }
 
 
-        [RequestSizeLimit(1073741824)]
+        [RequestSizeLimit(2L * 1024 * 1024 * 1024)]  // 2 GB
         [HttpPost("upload")]
         public async Task<IActionResult> UploadFile([FromForm] IFormFile file, [FromForm] string id)
         {
-            await _logger.WriteLogAsync("INFO", "მოთხოვნა დაიწყო", "upload");
+            await _logger.WriteLogAsync("INFO", "ფაილის ატვირთვის მოთხოვნა დაიწყო", "upload");
 
             if (file == null || file.Length == 0 || string.IsNullOrEmpty(id))
             {
-                await _logger.WriteLogAsync("ERROR", $"ფაილის ატვირთვის დროს Request არასწორია: file=null ან id=null", "upload");
-                return BadRequest("ფაილი ვერ აიტვირთა.");
+                await _logger.WriteLogAsync("ERROR", "არასწორი Request: file ან id ცარიელია", "upload");
+                return BadRequest("ფაილი ან ID არასწორია.");
             }
+
+            // დამატებითი უსაფრთხოების შემოწმება
+            if (file.Length > 2L * 1024 * 1024 * 1024)
+                return BadRequest("ფაილი ძალიან დიდია (მაქს. 2 GB).");
 
             var currentTask = await _tasksRepository.GetByIdAsync(id);
             if (currentTask == null)
             {
-                await _logger.WriteLogAsync("ERROR", $"ფაილის ატვირთვის დროს ვერ მოიძებნა Task ID: {id}", "upload");
-                return BadRequest("ფაილის ატვირთვის დროს ბაზაზე ვერ მოიძებნა საქმე");
+                await _logger.WriteLogAsync("ERROR", $"Task ვერ მოიძებნა. ID: {id}", "upload");
+                return BadRequest("საქმე ვერ მოიძებნა.");
             }
 
+            // ფაილის ტიპის განსაზღვრა
             string subFolder = file.ContentType.StartsWith("image") ? "image" :
                                file.ContentType.StartsWith("video") ? "video" :
-                               (file.ContentType == "application/msword" ||
-                                file.ContentType == "application/vnd.openxmlformats-officedocument.wordprocessingml.document") ? "word" :
+                               file.ContentType.Contains("word") ? "word" :
                                file.ContentType == "application/pdf" ? "pdf" : "others";
 
             var targetFolder = _fileService.GetTargetFolder(subFolder);
-            var uniqueFileName = $"{Guid.NewGuid()}{Path.GetExtension(file.FileName)}";
+            var uniqueFileName = $"{Guid.NewGuid()}{Path.GetExtension(file.FileName).ToLower()}";
             var filePath = Path.Combine(targetFolder, uniqueFileName);
 
             try
             {
-                await using var stream = System.IO.File.Create(filePath);
+                // უკეთესი გზა დიდი ფაილებისთვის
+                await using var stream = new FileStream(filePath, FileMode.Create, FileAccess.Write,
+                                                        FileShare.None, bufferSize: 128 * 1024,
+                                                        useAsync: true);
+
                 await file.CopyToAsync(stream);
+                await stream.FlushAsync();
             }
             catch (Exception ex)
             {
-                await _logger.WriteLogAsync("ERROR", $"ფაილის შენახვის დროს მოხდა Exception: {ex.Message}", "upload");
-                return StatusCode(500, $"ფაილის შენახვის დროს მოხდა შეცდომა: {ex.Message}");
+                await _logger.WriteLogAsync("ERROR", $"ფაილის შენახვის შეცდომა: {ex.Message}", "upload");
+                return StatusCode(500, "ფაილის შენახვისას შეცდომა მოხდა.");
             }
 
-            string size;
-            double lengthInKb = file.Length / 1024.0;
-            double lengthInMb = lengthInKb / 1024.0;
+            // ზომის გამოთვლა
+            string size = file.Length switch
+            {
+                >= 1024 * 1024 * 1024 => $"{Math.Round(file.Length / (1024.0 * 1024 * 1024), 2)} GB",
+                >= 1024 * 1024 => $"{Math.Round(file.Length / (1024.0 * 1024), 2)} MB",
+                _ => $"{Math.Round(file.Length / 1024.0, 2)} KB"
+            };
 
-            if (lengthInMb >= 1)
-            {
-                size = $"{Math.Round(lengthInMb, 2)} MB";
-            }
-            else
-            {
-                size = $"{Math.Round(lengthInKb, 2)} KB";
-            }
             var georgiaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Georgian Standard Time");
             var georgiaTime = TimeZoneInfo.ConvertTime(DateTime.Now, georgiaTimeZone);
             var georgiaDateString = georgiaTime.ToString("dd MMMM yyyy", new CultureInfo("ka-GE"));
@@ -801,28 +806,19 @@ namespace ASP.MongoDb.API.Controllers
                             subFolder == "image" ? "bg-teal-100 text-teal-600" : "bg-yellow-100 text-yellow-600"
             };
 
-            if (currentTask.taskAttachedData == null)
-            {
-                await _logger.WriteLogAsync("ERROR", $"ფაილის შენახვის დროს ვერ მოიძებნა currentTask.taskAttachedData", "upload");
-
-                return BadRequest("ფაილის შენახვის დროს მონაცემთა ბაზაში ვერ მოიძებნა currentTask.taskAttachedData");
-            }
+            currentTask.taskAttachedData ??= new List<TaskAttachedData>();
             currentTask.taskAttachedData.Add(attachmentData);
 
+            // User Info
             var userId = await getUserIdViaSessionToken();
             if (string.IsNullOrEmpty(userId))
-            {
-                await _logger.WriteLogAsync("ERROR", $"ფაილის ატვირთვის დროს ვერ მოიძებნა UserId სესიის ტოკენიდან", "upload");
-                return Unauthorized("ფაილის ატვირთვის დროს სესიის აიდი ვერ მოიძებნა Cookie-ში");
-            }
+                return Unauthorized("მომხმარებლის იდენტიფიკაცია ვერ მოხერხდა.");
 
             var userInfo = await _userRepository.GetByIdAsync(userId);
             if (userInfo == null)
-            {
-                await _logger.WriteLogAsync("ERROR", $"ფაილის ატვირთვის დროს ვერ მოიძებნა UserInfo UserId: {userId}", "upload");
-                return Unauthorized("ფაილის ატვირთვის დროს ვერ მოიძებნა მომხმარებელი ვის მიერაც იტვირთებოდა");
-            }
+                return Unauthorized("მომხმარებელი ვერ მოიძებნა.");
 
+            // Logs
             currentTask.dataLogs ??= new List<Tasks.TaskLogEntry>();
             currentTask.dataLogs.Add(new Tasks.TaskLogEntry
             {
@@ -839,11 +835,11 @@ namespace ASP.MongoDb.API.Controllers
 
             await _tasksRepository.UpdateAsync(id, currentTask);
 
-            await _logger.WriteLogAsync("SUCCESS", $"Task {id}-ში წარმატებით აიტვირთა ფაილი {file.FileName} მომხმარებლის {userId} მიერ", "upload");
+            await _logger.WriteLogAsync("SUCCESS", $"Task {id}-ში წარმატებით აიტვირთა ფაილი: {file.FileName} | User: {userId}", "upload");
 
             return Ok(new
             {
-                message = "დოკუმენტი ან ფოტო-ვიდეო დაემატა წარმატებით",
+                message = "ფაილი წარმატებით აიტვირთა",
                 filePath = filePath,
                 attachments = currentTask.taskAttachedData
             });
@@ -851,38 +847,56 @@ namespace ASP.MongoDb.API.Controllers
 
 
         /// ფაილის ჩამოტვირთვა შენახული URL-ის მიხედვით
+        /// 
         [HttpGet("download")]
         public async Task<IActionResult> DownloadFile([FromQuery] string url)
         {
-            await _logger.WriteLogAsync("INFO", "მოთხოვნა დაიწყო", "download");
-
             if (string.IsNullOrWhiteSpace(url))
-            {
-                await _logger.WriteLogAsync("ERROR", $"ფაილის ჩამოტვირთვის დროს მიღებული url არის null ან ცარიელი", "download");
-                return BadRequest("ფაილის ჩამოტვირთვის დროს მიღებული url არის null ან ცარიელი.");
-            }
+                return BadRequest("URL პარამეტრი აუცილებელია.");
 
             var filePath = _fileService.GetFullFilePath(url);
 
             if (!System.IO.File.Exists(filePath))
-            {
-                await _logger.WriteLogAsync("ERROR", $"ფაილის ჩამოტვირთვის დროს ვერ მოიძებნა ფაილი: {url}", "download");
-                return NotFound($"ფაილის ჩამოტვირთვის დროს ვერ მოიძებნა ფაილი: {url}");
-            }
+                return NotFound("ფაილი ვერ მოიძებნა.");
 
             var fileName = Path.GetFileName(url);
+            var contentType = _fileService.GetContentType(filePath);
 
             try
             {
-                await _logger.WriteLogAsync("SUCCESS", $"ფაილი {fileName} წარმატებით ჩამოიტვირთა", "download");
-                return PhysicalFile(filePath, _fileService.GetContentType(filePath), fileName);
+                var fileStream = new FileStream(
+                    filePath,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.Read,
+                    bufferSize: 128 * 1024,                    // 128 KB
+                    options: FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+                // სწორი გამოყენება File() helper-ის
+                var result = File(
+                    fileStream,           // stream
+                    contentType,          // MIME ტიპი
+                    fileName,             // ჩამოტვირთვის სახელი
+                    enableRangeProcessing: true);   // ★ მნიშვნელოვანი
+
+                // დამატებითი headers
+                Response.Headers["Accept-Ranges"] = "bytes";
+                Response.Headers["X-Content-Type-Options"] = "nosniff";
+
+                return result;
+            }
+            catch (IOException ex) when (ex.Message.Contains("used by another process"))
+            {
+                await _logger.WriteLogAsync("Error", "ფაილი დაკავებულია: {FilePath}", filePath);
+                return StatusCode(503, "ფაილი დროებით დაკავებულია. სცადეთ მოგვიანებით.");
             }
             catch (Exception ex)
             {
-                await _logger.WriteLogAsync("ERROR", $"ფაილის ჩამოტვირთვის დროს მოხდა Exception: {ex.Message}", "download");
-                return StatusCode(500, $"ფაილის ჩამოტვირთვის დროს მოხდა შეცდომა");
+                await _logger.WriteLogAsync("Error", "შეცდომა ფაილის გაგზავნისას: {FilePath}", filePath);
+                return StatusCode(500, "შიდა სერვერის შეცდომა ფაილის გაგზავნისას.");
             }
         }
+
 
 
         /// კონკრეტული დოკუმენტის წაშლა დავალებიდან (ჯერ სერვერიდან, შემდეგ ბაზიდან)

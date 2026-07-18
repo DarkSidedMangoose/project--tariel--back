@@ -5,42 +5,83 @@ using ASP.MongoDb.API.Services;
 using ASP.MongoDb.API.Settings;
 using ASP.MongoDb.API.SignalIR;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
+using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Configure Redis as Distributed Cache
-builder.Services.AddStackExchangeRedisCache(options =>
+// ==================== Rate Limiting Configuration ====================
+builder.Services.AddRateLimiter(options =>
 {
-    options.Configuration = builder.Configuration.GetConnectionString("RedisConnection"); // Fetch Redis connection
+    // Global Rate Limit - 100 მოთხოვნა წუთში თითოეული იუზერისთვის/IP-სთვის
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
+    {
+        var userId = httpContext.User?.Identity?.Name
+                     ?? httpContext.Connection.RemoteIpAddress?.ToString()
+                     ?? "anonymous";
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: userId,
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 100,
+                Window = TimeSpan.FromMinutes(1),
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 10
+            });
+    });
+
+ 
 });
 
-// Configure MongoDB settings
-builder.Services.Configure<MongoDbSettings>(builder.Configuration.GetSection("MongoDbSettings"));
-
-// Configure Session Services
-builder.Services.AddSession(options =>
+// ==================== Kestrel Configuration (დიდი ფაილებისთვის) ====================
+builder.WebHost.ConfigureKestrel(options =>
 {
-    options.IdleTimeout = TimeSpan.FromMinutes(30); // Set session timeout
-    options.Cookie.HttpOnly = true; // Prevent JavaScript access to cookies
-    options.Cookie.IsEssential = true; // Mark cookies as essential for session tracking
-    options.Cookie.SecurePolicy = CookieSecurePolicy.Always; // Enforce secure cookies
+    options.Limits.MaxConcurrentConnections = null;
+    options.Limits.MaxRequestBodySize = null;
+    options.Limits.MaxResponseBufferSize = null;
+    options.Limits.KeepAliveTimeout = TimeSpan.FromMinutes(20);
+    options.Limits.RequestHeadersTimeout = TimeSpan.FromMinutes(5);
+    options.Limits.MinRequestBodyDataRate = null;
+    options.Limits.MinResponseDataRate = null;
 });
 
-// Allow large file uploads (vidaos up to 1 GB)
+// ==================== Form Options (Uploads) ====================
 builder.Services.Configure<FormOptions>(options =>
 {
-
-//check
-    options.MultipartBodyLengthLimit = 1073741824; // 1 GB
+    options.MultipartBodyLengthLimit = 2L * 1024 * 1024 * 1024; // 2 GB
+    options.MultipartHeadersLengthLimit = 64 * 1024;
+    options.ValueLengthLimit = int.MaxValue;
 });
 
-// Register Repositories and Other Services
-builder.Services.AddScoped<LoginAttemptService>();
-//builder.Services.AddScoped<LogService>(); // mongo Db logging
+// ==================== Redis Cache ====================
+builder.Services.AddStackExchangeRedisCache(options =>
+{
+    options.Configuration = builder.Configuration.GetConnectionString("RedisConnection");
+});
 
+// ==================== MongoDB ====================
+builder.Services.Configure<MongoDbSettings>(builder.Configuration.GetSection("MongoDbSettings"));
+
+builder.Services.AddSingleton<MongoClient>(sp =>
+{
+    var settings = sp.GetRequiredService<IOptions<MongoDbSettings>>().Value;
+    return new MongoClient(settings.ConnectionString);
+});
+
+// ==================== Services ====================
+builder.Services.AddSession(options =>
+{
+    options.IdleTimeout = TimeSpan.FromMinutes(30);
+    options.Cookie.HttpOnly = true;
+    options.Cookie.IsEssential = true;
+    options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+});
+
+builder.Services.AddScoped<LoginAttemptService>();
 builder.Services.AddScoped<UserRoles>();
 builder.Services.AddScoped<IFileService, FileService>();
 builder.Services.AddScoped<ISessionRepository, SessionRepository>();
@@ -50,75 +91,53 @@ builder.Services.AddScoped<IUserRepository, UserRepository>();
 builder.Services.AddScoped<IGeorgianMapRepository, GeorgianMapRepository>();
 builder.Services.AddScoped<ITasksRepository, TasksRepository>();
 builder.Services.AddScoped<ICalendarRepository, CalendarRepository>();
-//builder.Services.AddScoped<IStructureOfSystemRepository, StructureOfSystemRepository>();
-//builder.Services.AddScoped<IDataOfStructureRepository, DataOfStuctureRepository>();
 builder.Services.AddScoped<IServerLogsRepository, ServerLogsRepository>();
 
-
-// Add RedisExample Service
 builder.Services.AddSingleton<RedisExample>(provider =>
 {
-    var redisConnection = builder.Configuration.GetConnectionString("RedisConnection");
     var cache = provider.GetRequiredService<IDistributedCache>();
-    return new RedisExample(cache); // Use IDistributedCache in RedisExample
+    return new RedisExample(cache);
 });
 
-
-// Register MongoClient as Singleton
-builder.Services.AddSingleton<MongoClient>(sp =>
-{
-    var settings = sp.GetRequiredService<IOptions<MongoDbSettings>>().Value;
-    return new MongoClient(settings.ConnectionString);
-});
-
-// for detect active users
 builder.Services.AddHostedService<HeartbeatService>();
 
-
-// Add Controllers
+// ==================== Controllers & Other ====================
 builder.Services.AddControllers();
 
-
-// Configure CORS
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowFrontend", policy =>
-        policy.WithOrigins( "https://localhost:3000", "https://localhost") // Allow local frontend origins
+        policy.WithOrigins("https://localhost:3000", "https://localhost")
               .AllowAnyHeader()
               .AllowAnyMethod()
               .AllowCredentials());
 });
 
-Console.OutputEncoding = System.Text.Encoding.UTF8;
-// Enable Swagger/OpenAPI
 builder.Services.AddOpenApi();
-
-// Add SignalR
 builder.Services.AddSignalR();
 
-// Add Logging
 builder.Logging.AddConsole();
 
-// Build the app
+// ==================== Build ====================
 var app = builder.Build();
 
-// Configure Middleware
+// ==================== Middleware Pipeline ====================
 app.UseCors("AllowFrontend");
-app.UseSession();  // Add session middleware
+app.UseSession();
 app.UseHttpsRedirection();
-app.UseMiddleware<SessionAuthorizationMiddleware>(); // Custom session authorization middleware
-app.UseMiddleware<LoggingMiddleware>(); // Middleware for Mongo Loggings
 
-// Map Controllers and Hubs
+app.UseRateLimiter();                          // ← Rate Limiting
+
+app.UseMiddleware<SessionAuthorizationMiddleware>();
+app.UseMiddleware<LoggingMiddleware>();
+
+// ==================== Endpoints ====================
 app.MapControllers();
 app.MapHub<NotificationHub>("/notificationHub");
-//app.MapHub<LogHub>("/logHub");
 
-// Enable Swagger in Development
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
 }
 
-// Run the app
 app.Run();
