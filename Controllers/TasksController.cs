@@ -893,7 +893,7 @@ namespace ASP.MongoDb.API.Controllers
             catch (Exception ex)
             {
                 await _logger.WriteLogAsync("Error", "შეცდომა ფაილის გაგზავნისას: {FilePath}", filePath);
-                return StatusCode(500, "შიდა სერვერის შეცდომა ფაილის გაგზავნისას.");
+                return StatusCode(500, "შიდა სერვერის შეცდომა ფაილის გადმოწერისას.");
             }
         }
 
