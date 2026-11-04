@@ -59,14 +59,23 @@ namespace ASP.MongoDb.API.Controllers
                 if (allData == null || !allData.Any())
                 {
                     await _logger.WriteLogAsync("ERROR", "მონაცემთა ბაზასთან დაკავშირება ვერ მოხდა", "getTemplates");
-                    return BadRequest("მონაცემთა ბაზასთან დაკავშირების პრობლემა");
+                    return BadRequest("ან მონაცემთა ბაზააში არ არის არანაირი შაბლონი ან მონაცემთა ბაზასთან დაკავშირების პრობლემაა");
                 }
 
                 var templateList = allData.Select(t => t.templateName).ToList();
                 var templateIds = allData.Select(t => t.id).ToList();
 
+
+                var additionalInfo = allData
+    .Select(t => new
+    {
+        category = t.category,
+        description = t.description
+    })
+    .ToList();
+
                 await _logger.WriteLogAsync("SUCCESS", $"დაბრუნდა {templateList.Count} შაბლონი", "getTemplates");
-                return Ok(new { message = "შაბლონები განახლდა წარმატებით", templateList, templateIds });
+                return Ok(new { message = "შაბლონები განახლდა წარმატებით", templateList, templateIds, additionalInfo });
             }
             catch (Exception ex)
             {
@@ -224,7 +233,7 @@ namespace ASP.MongoDb.API.Controllers
                 ApplyTables(oldTemplate, response);
 
                 // მძიმე გენერაცია background thread-ზე
-                var documentBytes = await Task.Run(() => GenerateWordDocument(oldTemplate));
+                var documentBytes = GenerateWordDocument(oldTemplate);
 
                 var safeName = Regex.Replace(response.templateName ?? "output", @"[^a-zA-Z0-9_\-]", "");
                 var fileName = (string.IsNullOrWhiteSpace(safeName) ? "output" : safeName) + ".docx";

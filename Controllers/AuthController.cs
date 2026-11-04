@@ -98,6 +98,7 @@ namespace ASP.MongoDb.API.Controllers
                     return BadRequest("მომხმარებლის ინფორმაციის წამოღება ბაზიდან ვერ მოხერხდა");
                 }
             user.status = "არა აქტიური";
+                user.isAdminBloked = true;
 
                 await _userRepository.UpdateAsync(user.id, user);
             await _hubContext.Clients.Client(info.sessionId).SendAsync("forceLogout");
@@ -126,7 +127,7 @@ namespace ASP.MongoDb.API.Controllers
 
                         await _sessionRepository.UpdateAsync(todaySession.id, todaySession);
 
-                        // ❗ აქაც ვაგზავნით Admin ჯგუფში
+                        // აქაც ვაგზავნით Admin ჯგუფში
                         await _hubContext.Clients.Group("Admins").SendAsync("UsersUpdate");
                     }
                 }
@@ -245,7 +246,16 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
     }
     if (user.status == "არა აქტიური")
             {
-                return Unauthorized("მომხმარებელი დაბლოკილია მიმართეთ ადმინს");
+                if(user.isAdminBloked == true)
+                {
+                    await _logger.WriteLogAsync("ERROR", $" მომხმარებელი დაბლოკილია Username: {loginRequest.Username}", "login");
+                    return Unauthorized("მომხმარებელი დაბლოკილია მიმართეთ ადმინს");
+                }
+                else
+                {
+                    user.status = "აქტიური";
+                    await _userRepository.UpdateAsync(user.id, user);
+                }
             }
                 if (!BCrypt.Net.BCrypt.Verify(loginRequest.Password, user?.passwordHash ?? ""))
             {

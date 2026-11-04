@@ -11,6 +11,8 @@ namespace ASP.MongoDb.API.Entities
         [BsonRepresentation(BsonType.ObjectId)]
         public string? id { get; set; }
 
+        public string? description { get; set; }
+        public string? category { get; set; }
         public string? templateName { get; set; }
         public List<templateStructure>? templateState { get; set; }
     }
@@ -28,7 +30,6 @@ namespace ASP.MongoDb.API.Entities
         public string? justify { get; set; }
         public List<templateStructureChildrenTextArea>? textArea { get; set; }
         public int? index { get; set; }
-        public List<List<templateStructureChildrenChildItem>>? children { get; set; }
     }
 
     public class templateStructureChildrenTextArea
@@ -64,7 +65,6 @@ namespace ASP.MongoDb.API.Entities
         public templateStructureChildrenTextAreaClassNameFontStyle? fontStyle { get; set; }
         public string? fontFamily { get; set; }
         public string? fontElement { get; set; }
-        public string? justify { get; set; }
         public string? fontColor { get; set; }
     }
 
@@ -75,13 +75,7 @@ namespace ASP.MongoDb.API.Entities
         public bool underline { get; set; }
     }
 
-    public class templateStructureChildrenChildItem
-    {
-        public string? name { get; set; }
-        public string? type { get; set; }
-        public List<string>? option { get; set; }
-        public templateChildValue? value { get; set; }
-    }
+   
 
     public class templateChildValue
     {

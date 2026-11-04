@@ -52,6 +52,37 @@ namespace ASP.MongoDb.API.Services
             Console.WriteLine($"Session removed for token {sessionToken}");
         }
 
+
+        public async Task<int> IncrementAsync(string key, TimeSpan? expiry = null)
+        {
+            var current = await _cache.GetStringAsync(key);
+            int count = string.IsNullOrEmpty(current) ? 0 : int.Parse(current);
+            count++;
+
+            var options = new DistributedCacheEntryOptions
+            {
+                AbsoluteExpirationRelativeToNow = expiry ?? TimeSpan.FromMinutes(1)
+            };
+
+            await _cache.SetStringAsync(key, count.ToString(), options);
+            return count;
+        }
+
+        public async Task<bool> ExistsAsync(string key)
+        {
+            var value = await _cache.GetStringAsync(key);
+            return !string.IsNullOrEmpty(value);
+        }
+
+        public async Task SetLockoutAsync(string username, TimeSpan duration)
+        {
+            var options = new DistributedCacheEntryOptions
+            {
+                AbsoluteExpirationRelativeToNow = duration
+            };
+            await _cache.SetStringAsync($"lockout:{username}", "true", options);
+        }
+
     }
 
 }

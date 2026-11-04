@@ -191,11 +191,29 @@ namespace ASP.MongoDb.API.Controllers
             currentUser.phone = user.phone;
             currentUser.email = user.email;
             currentUser.username = user.username;
+            if(currentUser.status == "არა აქტიური" && user.status == "აქტიური")
+            {
+            currentUser.status = user.status;
+                user.isAdminBloked = false;
+            }
+            else if(currentUser.status == "აქტიური" && user.status == "არა აქტიური")
+            {
+                currentUser.isAdminBloked = true;
+                currentUser.status = user.status;
+            }else if(currentUser.status == "აქტიური" && user.status == "აქტიური")
+            {
+                currentUser.isAdminBloked = false;
+                currentUser.status = user.status;
+            }
+            else if(currentUser.status == "არა აქტიური" && user.status == "არა აქტიური")
+            {
+                currentUser.isAdminBloked = true;
+                currentUser.status = user.status;
+            }
 
             if (!string.IsNullOrEmpty(user.passwordHash))
                 currentUser.passwordHash = BCrypt.Net.BCrypt.HashPassword(user.passwordHash);
 
-            currentUser.status = user.status;
 
             await _repository.UpdateAsync(user.id, currentUser);
 

@@ -45,6 +45,7 @@ namespace ASP.MongoDb.API.Entities
         public string? role { get; set; }
         public string? position { get; set; }
         public int level { get; set; }
+        public bool? isAdminBloked { get; set; }
         public string? imgUrl { get; set; }
         
         public Int32? winTasks { get; set; }

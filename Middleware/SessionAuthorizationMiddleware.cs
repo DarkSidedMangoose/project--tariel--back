@@ -3,6 +3,7 @@ using Microsoft.Extensions.Caching.Distributed;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
+using static ASP.MongoDb.API.Controllers.TasksController;
 namespace ASP.MongoDb.API.Middleware;
 
 public class SessionAuthorizationMiddleware
@@ -42,10 +43,7 @@ public class SessionAuthorizationMiddleware
             return;
         }
 
-        using var sha = SHA256.Create();
-        var hashedToken = Convert.ToBase64String(
-            sha.ComputeHash(Encoding.UTF8.GetBytes(sessionToken))
-        );
+        var hashedToken = TokenHelper.HashedThings(sessionToken);
 
         var userId = await _cache.GetStringAsync($"session:{hashedToken}");
         if (userId == null)

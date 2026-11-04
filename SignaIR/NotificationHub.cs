@@ -33,10 +33,18 @@ namespace ASP.MongoDb.API.SignalIR
         public override async Task OnConnectedAsync()
         {
             var userId = await UserId();
-            if (userId == null) return;
+            if (userId == null)
+            {
+                await base.OnConnectedAsync();
+                return;
+            }
 
             var user = await _userRepository.GetByIdAsync(userId);
-            if (user == null) return;
+            if (user == null)
+            {
+                await base.OnConnectedAsync();
+                return;
+            }
 
             if (user.role != null && user.role == "Admin")
             {
@@ -54,24 +62,25 @@ namespace ASP.MongoDb.API.SignalIR
 
             if (lastDayOfSessions != null)
             {
-                // Convert stored day to Georgian time for comparison
                 var georgianLastDay = TimeZoneInfo.ConvertTimeFromUtc(lastDayOfSessions.day, georgianTimeZone).Date;
 
                 if (georgianToday == georgianLastDay)
                 {
-                    // Update existing session for today
                     var userSession = lastDayOfSessions.CurrentDaySessions
                         .FirstOrDefault(x => x.userId == userId);
 
                     if (userSession != null)
                     {
-                        if(userSession.status == true)
-                        {
-                            await Clients.Client(userSession.connectionId)
-                 .SendAsync("forceLogout");
+                        // მხოლოდ მაშინ გავაგზავნოთ forceLogout, 
+                        // თუ ძველი connectionId განსხვავებულია ახლანდელისგან
+                        //if (userSession.status == true &&
+                        //    userSession.connectionId != Context.ConnectionId)
+                        //{
+                        //    await Clients.Client(userSession.connectionId)
+                        //        .SendAsync("forceLogout");
+                        //}
 
-                        }
-
+                        // განახლება
                         userSession.connectionId = Context.ConnectionId;
                         userSession.whenConnected = georgianNow.ToString("HH:mm:ss");
                         userSession.whenDisconnected = string.Empty;
@@ -93,11 +102,10 @@ namespace ASP.MongoDb.API.SignalIR
 
                     await _sessionRepository.UpdateAsync(lastDayOfSessions.id, lastDayOfSessions);
                     await Clients.Group("Admins").SendAsync("UsersUpdate");
-
                 }
                 else
                 {
-                    // New day → create new Session
+                    // New day
                     var newSession = new Session
                     {
                         day = georgianToday,
@@ -117,12 +125,11 @@ namespace ASP.MongoDb.API.SignalIR
 
                     await _sessionRepository.CreateAsync(newSession);
                     await Clients.Group("Admins").SendAsync("UsersUpdate");
-
                 }
             }
             else
             {
-                // No sessions yet → create first one
+                // First session ever
                 var newSession = new Session
                 {
                     day = georgianToday,
@@ -141,7 +148,7 @@ namespace ASP.MongoDb.API.SignalIR
                 };
 
                 await _sessionRepository.CreateAsync(newSession);
-            await Clients.Group("Admins").SendAsync("UsersUpdate");
+                await Clients.Group("Admins").SendAsync("UsersUpdate");
             }
 
             UserConnections[userId] = Context.ConnectionId;
@@ -151,7 +158,7 @@ namespace ASP.MongoDb.API.SignalIR
             await base.OnConnectedAsync();
         }
         // Called when a client disconnects
-       public override async Task OnDisconnectedAsync(Exception? exception)
+        public override async Task OnDisconnectedAsync(Exception? exception)
 {
     var userId = await UserId();
     if (string.IsNullOrEmpty(userId))
