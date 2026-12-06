@@ -62,20 +62,21 @@ namespace ASP.MongoDb.API.Controllers
                     return BadRequest("ან მონაცემთა ბაზააში არ არის არანაირი შაბლონი ან მონაცემთა ბაზასთან დაკავშირების პრობლემაა");
                 }
 
-                var templateList = allData.Select(t => t.templateName).ToList();
-                var templateIds = allData.Select(t => t.id).ToList();
+               
 
 
-                var additionalInfo = allData
+                var templateList = allData
     .Select(t => new
     {
+        templateName = t.templateName,
+        templateId = t.id,
         category = t.category,
         description = t.description
     })
     .ToList();
 
                 await _logger.WriteLogAsync("SUCCESS", $"დაბრუნდა {templateList.Count} შაბლონი", "getTemplates");
-                return Ok(new { message = "შაბლონები განახლდა წარმატებით", templateList, templateIds, additionalInfo });
+                return Ok(new { message = "შაბლონები განახლდა წარმატებით", templateList});
             }
             catch (Exception ex)
             {

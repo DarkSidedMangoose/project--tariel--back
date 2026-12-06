@@ -10,7 +10,7 @@ namespace ASP.MongoDb.API.Entities
         [BsonId]
         [BsonRepresentation(BsonType.ObjectId)]
         public string? id { get; set; }
-
+        public bool? isFavorite { get; set; }
         public string? description { get; set; }
         public string? category { get; set; }
         public string? templateName { get; set; }
@@ -20,7 +20,7 @@ namespace ASP.MongoDb.API.Entities
     public class templateStructure
     {
         public string? name { get; set; }
-        public bool? remove { get; set; }
+        public bool? remove { get; set; } // remove in future its extra
         public List<templateStructureChildren>? children { get; set; }
     }
 
