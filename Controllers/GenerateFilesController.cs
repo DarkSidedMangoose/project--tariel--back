@@ -65,13 +65,14 @@ namespace ASP.MongoDb.API.Controllers
                
 
 
-                var templateList = allData
+                var templateList = allData.OrderByDescending(t => t.whenAdded)
     .Select(t => new
     {
         templateName = t.templateName,
         templateId = t.id,
         category = t.category,
-        description = t.description
+        description = t.description,
+        isFavorite = t.isFavorite
     })
     .ToList();
 
@@ -105,11 +106,20 @@ namespace ASP.MongoDb.API.Controllers
                         .ToList();
                 }
 
-                var templateList = allData.Select(t => t.templateName).ToList();
-                var templateIds = allData.Select(t => t.id).ToList();
+                var templateList = allData.OrderByDescending(t => t.whenAdded)
+  .Select(t => new
+  {
+      templateName = t.templateName,
+      templateId = t.id,
+      category = t.category,
+      description = t.description,
+      isFavorite = t.isFavorite
+  })
+  .ToList();
+
 
                 await _logger.WriteLogAsync("SUCCESS", $"დაბრუნდა {allData.Count()} ჩანაწერი", "getFilteredTemplateNames");
-                return Ok(new { message = "შაბლონები გაიფილტრა წარმატებით", templateList, templateIds });
+                return Ok(new { message = "შაბლონები გაიფილტრა წარმატებით", templateList });
             }
             catch (Exception ex)
             {
@@ -141,6 +151,8 @@ namespace ASP.MongoDb.API.Controllers
 
             if (response == null)
                 return BadRequest("მომხმარებლისგან მიღებული მოთხოვნა არის null");
+
+            response.whenAdded = DateTime.UtcNow;
 
             await _generateFilesRepository.CreateAsync(response);
             await _logger.WriteLogAsync("SUCCESS", $"ახალი შაბლონი დაემატა: {response.templateName}", "addNewTemplate");
@@ -214,6 +226,27 @@ namespace ASP.MongoDb.API.Controllers
             }
         }
 
+        [HttpPut("makeTemplateAsFavoriteOrNot")]
+        public async Task<IActionResult> MakeTemplateAsFavouriteOrNot([FromBody] FavoriteProps response)
+        {
+            try
+            {
+
+            var data = await _generateFilesRepository.GetByIdAsync(response.id);
+            data.isFavorite = response.fav;
+            if(response.fav == true)
+            {
+                data.whenIsFavorited = DateTime.UtcNow;
+            }
+
+            await _generateFilesRepository.UpdateAsync(response.id, data);
+                return Ok("ყველაფერი განახლდა წარმატებით");
+            }catch
+            {
+                return BadRequest("იყო პრობლემა განახლების დროს");
+            }
+        }
+
         [HttpPost("generateWordFileNd")]
         public async Task<IActionResult> GenerateWordFileNd([FromBody] GenerateFilesNd? response)
         {
@@ -251,6 +284,8 @@ namespace ASP.MongoDb.API.Controllers
                 return StatusCode(500, "პრობლემა დაუკავშირდით დეველოპერს");
             }
         }
+
+
 
         #region Helper Methods
 
@@ -477,6 +512,9 @@ namespace ASP.MongoDb.API.Controllers
     }
 }
 
+
+
+
 // Keep your DTOs if needed
 public class GenerateFilesNd
     {
@@ -540,4 +578,10 @@ public class GenerateFilesNd
         public string questionName { get; set; }
     }
 
-    // Add other DTOs (TemplateState, etc.) if they are not already in Entities
+// Add other DTOs (TemplateState, etc.) if they are not already in Entities
+
+
+public class FavoriteProps { 
+    public string id { get; set; }
+    public bool fav { get; set; }
+}

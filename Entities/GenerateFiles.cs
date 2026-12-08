@@ -11,6 +11,8 @@ namespace ASP.MongoDb.API.Entities
         [BsonRepresentation(BsonType.ObjectId)]
         public string? id { get; set; }
         public bool? isFavorite { get; set; }
+        public DateTime? whenAdded { get; set; }
+        public DateTime? whenIsFavorited { get; set; }
         public string? description { get; set; }
         public string? category { get; set; }
         public string? templateName { get; set; }
