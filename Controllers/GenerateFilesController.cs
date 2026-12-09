@@ -50,34 +50,59 @@ namespace ASP.MongoDb.API.Controllers
         }
 
         [HttpGet("getTemplatesName")]
-        public async Task<IActionResult> GetTemplates()
+        public async Task<IActionResult> GetTemplates([FromQuery] string baseName)
         {
-            await _logger.WriteLogAsync("INFO", "შაბლონების სახელების და აიდების წამოღება დაიწყო", "getTemplates");
+            await _logger.WriteLogAsync("INFO", "შაბლონების და აიდების წამოღება დაიწყო", "getTemplates");
+
             try
             {
                 var allData = await _generateFilesRepository.GetAllAsync();
+
                 if (allData == null || !allData.Any())
                 {
                     await _logger.WriteLogAsync("ERROR", "მონაცემთა ბაზასთან დაკავშირება ვერ მოხდა", "getTemplates");
-                    return BadRequest("ან მონაცემთა ბაზააში არ არის არანაირი შაბლონი ან მონაცემთა ბაზასთან დაკავშირების პრობლემაა");
+                    return BadRequest("ან მონაცემთა ბაზაში არ არის არანაირი შაბლონი ან მონაცემთა ბაზასთან დაკავშირების პრობლემაა");
                 }
 
-               
+                var templateList = new List<object>();
 
-
-                var templateList = allData.OrderByDescending(t => t.whenAdded)
-    .Select(t => new
-    {
-        templateName = t.templateName,
-        templateId = t.id,
-        category = t.category,
-        description = t.description,
-        isFavorite = t.isFavorite
-    })
-    .ToList();
+                if (baseName == "ყველა შაბლონი")
+                {
+                    templateList = allData
+                        .OrderByDescending(t => t.whenAdded)
+                        .Select(t => (object)new
+                        {
+                            templateName = t.templateName,
+                            templateId = t.id,
+                            category = t.category,
+                            description = t.description,
+                            isFavorite = t.isFavorite
+                        })
+                        .ToList();
+                }
+                else
+                {
+                    templateList = allData
+                        .Where(t => t.isFavorite == true)
+                        .OrderByDescending(t => t.whenIsFavorited)
+                        .Select(t => (object)new
+                        {
+                            templateName = t.templateName,
+                            templateId = t.id,
+                            category = t.category,
+                            description = t.description,
+                            isFavorite = t.isFavorite
+                        })
+                        .ToList();
+                }
 
                 await _logger.WriteLogAsync("SUCCESS", $"დაბრუნდა {templateList.Count} შაბლონი", "getTemplates");
-                return Ok(new { message = "შაბლონები განახლდა წარმატებით", templateList});
+
+                return Ok(new
+                {
+                    message = "შაბლონები განახლდა წარმატებით",
+                    templateList
+                });
             }
             catch (Exception ex)
             {
@@ -87,39 +112,66 @@ namespace ASP.MongoDb.API.Controllers
         }
 
         [HttpGet("getFilteredTemplateNames")]
-        public async Task<IActionResult> GetFilteredTemplateNames([FromQuery] string? search)
+        public async Task<IActionResult> GetFilteredTemplateNames([FromQuery] SearchTemplatesProps searchProps)
         {
             await _logger.WriteLogAsync("INFO", "ფილტრირებული შაბლონების წამოღება დაიწყო", "getFilteredTemplateNames");
+
             try
             {
                 var allData = await _generateFilesRepository.GetAllAsync();
+
                 if (allData == null)
                 {
                     await _logger.WriteLogAsync("ERROR", "ბაზასთან დაკავშირების პრობლემა", "getFilteredTemplateNames");
                     return BadRequest("ბაზასთან კავშირის პრობლემა");
                 }
 
-                if (!string.IsNullOrEmpty(search))
+                if (!string.IsNullOrEmpty(searchProps.search))
                 {
                     allData = allData
-                        .Where(t => t.templateName.Contains(search, StringComparison.OrdinalIgnoreCase))
+                        .Where(t => t.templateName.Contains(searchProps.search, StringComparison.OrdinalIgnoreCase))
                         .ToList();
                 }
 
-                var templateList = allData.OrderByDescending(t => t.whenAdded)
-  .Select(t => new
-  {
-      templateName = t.templateName,
-      templateId = t.id,
-      category = t.category,
-      description = t.description,
-      isFavorite = t.isFavorite
-  })
-  .ToList();
+                var templateList = new List<object>();
 
+                if (searchProps.baseName == "ყველა შაბლონი")
+                {
+                    templateList = allData
+                        .OrderByDescending(t => t.whenAdded)
+                        .Select(t => (object)new
+                        {
+                            templateName = t.templateName,
+                            templateId = t.id,
+                            category = t.category,
+                            description = t.description,
+                            isFavorite = t.isFavorite
+                        })
+                        .ToList();
+                }
+                else
+                {
+                    templateList = allData
+                        .Where(t => t.isFavorite == true)
+                        .OrderByDescending(t => t.whenIsFavorited)
+                        .Select(t => (object)new
+                        {
+                            templateName = t.templateName,
+                            templateId = t.id,
+                            category = t.category,
+                            description = t.description,
+                            isFavorite = t.isFavorite
+                        })
+                        .ToList();
+                }
 
-                await _logger.WriteLogAsync("SUCCESS", $"დაბრუნდა {allData.Count()} ჩანაწერი", "getFilteredTemplateNames");
-                return Ok(new { message = "შაბლონები გაიფილტრა წარმატებით", templateList });
+                await _logger.WriteLogAsync("SUCCESS", $"დაბრუნდა {templateList.Count} ჩანაწერი", "getFilteredTemplateNames");
+
+                return Ok(new
+                {
+                    message = "შაბლონები გაიფილტრა წარმატებით",
+                    templateList
+                });
             }
             catch (Exception ex)
             {
@@ -521,9 +573,14 @@ public class GenerateFilesNd
         public string templateName { get; set; }
         public TemplateState templateState { get; set; }
         public string templateId { get; set; }
-    }
+}
 
-    public class TemplateState
+public class SearchTemplatesProps {
+    public string search { get; set; }
+    public string baseName { get; set; }
+}
+
+public class TemplateState
     {
 
 
