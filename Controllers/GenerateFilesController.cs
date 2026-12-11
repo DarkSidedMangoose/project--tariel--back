@@ -50,7 +50,7 @@ namespace ASP.MongoDb.API.Controllers
         }
 
         [HttpGet("getTemplatesName")]
-        public async Task<IActionResult> GetTemplates([FromQuery] string baseName)
+        public async Task<IActionResult> GetTemplates([FromQuery] FirstDownloadProps response)
         {
             await _logger.WriteLogAsync("INFO", "შაბლონების და აიდების წამოღება დაიწყო", "getTemplates");
 
@@ -64,44 +64,40 @@ namespace ASP.MongoDb.API.Controllers
                     return BadRequest("ან მონაცემთა ბაზაში არ არის არანაირი შაბლონი ან მონაცემთა ბაზასთან დაკავშირების პრობლემაა");
                 }
 
-                var templateList = new List<object>();
+                IEnumerable<GenerateFiles> filtered;
 
-                if (baseName == "ყველა შაბლონი")
+                if (response.baseName == "ყველა შაბლონი")
                 {
-                    templateList = allData
-                        .OrderByDescending(t => t.whenAdded)
-                        .Select(t => (object)new
-                        {
-                            templateName = t.templateName,
-                            templateId = t.id,
-                            category = t.category,
-                            description = t.description,
-                            isFavorite = t.isFavorite
-                        })
-                        .ToList();
+                    filtered = allData.OrderByDescending(t => t.whenAdded);
                 }
                 else
                 {
-                    templateList = allData
+                    filtered = allData
                         .Where(t => t.isFavorite == true)
-                        .OrderByDescending(t => t.whenIsFavorited)
-                        .Select(t => (object)new
-                        {
-                            templateName = t.templateName,
-                            templateId = t.id,
-                            category = t.category,
-                            description = t.description,
-                            isFavorite = t.isFavorite
-                        })
-                        .ToList();
+                        .OrderByDescending(t => t.whenIsFavorited);
                 }
+
+                // ↓↓↓ აქ არის პაგინაცია
+                var templateList = filtered
+                    .Skip(response.downloadedTemplateNumber)
+                    .Take(response.definedTemplateOnDownloadClick)
+                    .Select(t => new
+                    {
+                        templateName = t.templateName,
+                        templateId = t.id,
+                        category = t.category,
+                        description = t.description,
+                        isFavorite = t.isFavorite
+                    })
+                    .ToList();
 
                 await _logger.WriteLogAsync("SUCCESS", $"დაბრუნდა {templateList.Count} შაბლონი", "getTemplates");
 
                 return Ok(new
                 {
                     message = "შაბლონები განახლდა წარმატებით",
-                    templateList
+                    templateList,
+                    totalCount = filtered.Count()          // სურვილისამებრ — საერთო რაოდენობა
                 });
             }
             catch (Exception ex)
@@ -132,38 +128,33 @@ namespace ASP.MongoDb.API.Controllers
                         .Where(t => t.templateName.Contains(searchProps.search, StringComparison.OrdinalIgnoreCase))
                         .ToList();
                 }
-
-                var templateList = new List<object>();
+                IEnumerable<GenerateFiles> filtered;
 
                 if (searchProps.baseName == "ყველა შაბლონი")
                 {
-                    templateList = allData
-                        .OrderByDescending(t => t.whenAdded)
-                        .Select(t => (object)new
-                        {
-                            templateName = t.templateName,
-                            templateId = t.id,
-                            category = t.category,
-                            description = t.description,
-                            isFavorite = t.isFavorite
-                        })
-                        .ToList();
+                    filtered = allData.OrderByDescending(t => t.whenAdded);
                 }
                 else
                 {
-                    templateList = allData
+                    filtered = allData
                         .Where(t => t.isFavorite == true)
-                        .OrderByDescending(t => t.whenIsFavorited)
-                        .Select(t => (object)new
-                        {
-                            templateName = t.templateName,
-                            templateId = t.id,
-                            category = t.category,
-                            description = t.description,
-                            isFavorite = t.isFavorite
-                        })
-                        .ToList();
+                        .OrderByDescending(t => t.whenIsFavorited);
                 }
+
+
+                // ↓↓↓ აქ არის პაგინაცია
+                var templateList = filtered
+                    .Skip(searchProps.downloadedTemplateNumber)
+                    .Take(searchProps.definedTemplateOnDownloadClick)
+                    .Select(t => new
+                    {
+                        templateName = t.templateName,
+                        templateId = t.id,
+                        category = t.category,
+                        description = t.description,
+                        isFavorite = t.isFavorite
+                    })
+                    .ToList();
 
                 await _logger.WriteLogAsync("SUCCESS", $"დაბრუნდა {templateList.Count} ჩანაწერი", "getFilteredTemplateNames");
 
@@ -222,6 +213,7 @@ namespace ASP.MongoDb.API.Controllers
 
             try
             {
+
                 await _generateFilesRepository.UpdateAsync(response.id, response);
                 await _logger.WriteLogAsync("SUCCESS", $"შაბლონი {response.id} განახლდა", "updateTemplate");
                 return Ok("შაბლონი განახლდა წარმატებით");
@@ -577,7 +569,23 @@ public class GenerateFilesNd
 
 public class SearchTemplatesProps {
     public string search { get; set; }
+    public int downloadedTemplateNumber { get; set; }
+    public int definedTemplateOnDownloadClick { get; set; }
     public string baseName { get; set; }
+}
+
+public class FirstDownloadProps
+{
+    public string baseName { get; set; }
+    public int downloadedTemplateNumber { get; set; }
+    public int definedTemplateOnDownloadClick { get; set; }
+}
+
+public class DownloadedTemplateNumber
+{
+    public int downloadedTemplateNumber { get; set; }
+    public int definedTemplateOnDownloadClick { get; set; }
+    public bool isClicked { get; set; }
 }
 
 public class TemplateState
