@@ -21,23 +21,43 @@ namespace ASP.MongoDb.API.SignalIR
         private readonly IDistributedCache _cache;
         private readonly IUserRepository _userRepository;
         private readonly ISessionRepository _sessionRepository;
+        private readonly RedisExample _redisExample;
 
-        public NotificationHub(IDistributedCache cache, IUserRepository userRepository, ISessionRepository sessionRepository)
+        public NotificationHub(IDistributedCache cache, IUserRepository userRepository, ISessionRepository sessionRepository, RedisExample redisExample)
         {
             _cache = cache ?? throw new ArgumentNullException(nameof(cache));
             _userRepository = userRepository;
             _sessionRepository = sessionRepository;
+            _redisExample = redisExample;
         }
 
         // Called when a client connects
         public override async Task OnConnectedAsync()
         {
+
+            Console.WriteLine("onConnected fired");
+            var session = await GetSession();
+
+            if (session != null)
+            {
+                session.ConnectionId = Context.ConnectionId;
+                session.LastActivity = DateTime.UtcNow;
+                session.LastHeartbeat = DateTime.UtcNow;
+
+                await _redisExample.UpdateSession(
+                    session.SessionId,
+                    session
+                );
+            }
+
             var userId = await UserId();
+
             if (userId == null)
             {
                 await base.OnConnectedAsync();
                 return;
             }
+           
 
             var user = await _userRepository.GetByIdAsync(userId);
             if (user == null)
@@ -160,13 +180,28 @@ namespace ASP.MongoDb.API.SignalIR
         // Called when a client disconnects
         public override async Task OnDisconnectedAsync(Exception? exception)
 {
-    var userId = await UserId();
-    if (string.IsNullOrEmpty(userId))
-    {
-        Console.WriteLine("User ID could not be retrieved during disconnection.");
-        await base.OnDisconnectedAsync(exception);
-        return;
-    }
+            var session = await GetSession();
+
+            if (session != null)
+            {
+                session.ConnectionId = null;
+                session.LastActivity = DateTime.UtcNow;
+                session.LastHeartbeat = DateTime.UtcNow;
+
+                await _redisExample.UpdateSession(
+                    session.SessionId,
+                    session
+                );
+            }
+
+            var userId = await UserId();
+
+            if (string.IsNullOrEmpty(userId))
+            {
+                await base.OnDisconnectedAsync(exception);
+                return;
+            }
+   
 
     // Remove from trackers
     UserConnections.TryRemove(userId, out _);
@@ -214,11 +249,22 @@ namespace ASP.MongoDb.API.SignalIR
         }
 
         // Heartbeat Pong
-        public Task Pong()
+        public async Task Pong()
         {
             HeartbeatTracker[Context.ConnectionId] = DateTime.UtcNow;
-            Console.WriteLine($"Pong received from {Context.ConnectionId}");
-            return Task.CompletedTask;
+
+            Console.WriteLine("pong");
+            var session = await GetSession();
+
+            if (session != null)
+            {
+                session.LastHeartbeat = DateTime.UtcNow;
+
+                await _redisExample.UpdateSession(
+                    session.SessionId,
+                    session
+                );
+            }
         }
 
         // Expose active connections for HeartbeatService
@@ -230,12 +276,23 @@ namespace ASP.MongoDb.API.SignalIR
         // Resolve userId from session-token
         public async Task<string?> UserId()
         {
-            var sessionToken = Context.GetHttpContext()?.Request.Cookies["session-token"];
-            if (string.IsNullOrEmpty(sessionToken)) return null;
+            var session = await GetSession();
 
-            var inputHash = TokenHelper.HashedThings(sessionToken);
-            var userId = await _cache.GetStringAsync($"session:{inputHash}");
-            return string.IsNullOrEmpty(userId) ? null : userId;
+            return session?.UserId;
+        }
+        public async Task<SessionInfo?> GetSession()
+        {
+            var sessionToken =
+                Context.GetHttpContext()
+                       ?.Request.Cookies["session-token"];
+
+            if (string.IsNullOrEmpty(sessionToken))
+                return null;
+
+            var hashedToken =
+                TokenHelper.HashedThings(sessionToken);
+
+            return await _redisExample.GetSessionByToken(hashedToken);
         }
     }
 }

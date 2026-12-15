@@ -1,4 +1,5 @@
 ﻿using Microsoft.Extensions.Caching.Distributed;
+using System.Text.Json;
 
 namespace ASP.MongoDb.API.Services
 {
@@ -12,7 +13,44 @@ namespace ASP.MongoDb.API.Services
         }
 
         // Create a session for a user
-       public async Task CreateSessionAsync(string userId, string sessionId, TimeSpan? expiration = null)
+
+        public async Task<SessionInfo?> GetSessionByToken(string sessionToken)
+        {
+            if (string.IsNullOrEmpty(sessionToken))
+            {
+                throw new ArgumentNullException(nameof(sessionToken));
+            }
+
+            var json = await _cache.GetStringAsync($"session:{sessionToken}");
+
+            if (string.IsNullOrEmpty(json))
+            {
+                return null;
+            }
+
+            return JsonSerializer.Deserialize<SessionInfo>(json);
+        }
+
+        public async Task UpdateSession(
+            string sessionToken,
+            SessionInfo session,
+            TimeSpan? expiration = null)
+            {
+                var options = new DistributedCacheEntryOptions
+                {
+                    AbsoluteExpirationRelativeToNow =
+                        expiration ?? TimeSpan.FromMinutes(30)
+                };
+
+                var json = JsonSerializer.Serialize(session);
+
+                await _cache.SetStringAsync(
+                    $"session:{sessionToken}",
+                    json,
+                    options);
+        }
+
+        public async Task CreateSessionAsync(string userId, string sessionId, TimeSpan? expiration = null)
         {
             if(string.IsNullOrEmpty(userId))
                 throw new ArgumentNullException(nameof(userId));
@@ -32,13 +70,9 @@ namespace ASP.MongoDb.API.Services
 
         public async Task<string?> GetUserIdBySessionToken(string sessionToken)
         {
-            if(string.IsNullOrEmpty(sessionToken))
-            {
-                throw new ArgumentNullException(nameof(sessionToken));
-            }
+            var session = await GetSessionByToken(sessionToken);
 
-            return await _cache.GetStringAsync($"session:{sessionToken}"); 
-
+            return session?.UserId;
         }
 
         public async Task RemoveSessionAsync(string sessionToken)
@@ -52,6 +86,15 @@ namespace ASP.MongoDb.API.Services
             Console.WriteLine($"Session removed for token {sessionToken}");
         }
 
+        public async Task<bool> IsSessionActive(
+        string hashedToken)
+        {
+            var session =
+                await GetSessionByToken(hashedToken);
+
+            return session != null &&
+                   session.IsActive;
+        }
 
         public async Task<int> IncrementAsync(string key, TimeSpan? expiry = null)
         {
@@ -82,6 +125,8 @@ namespace ASP.MongoDb.API.Services
             };
             await _cache.SetStringAsync($"lockout:{username}", "true", options);
         }
+
+
 
     }
 

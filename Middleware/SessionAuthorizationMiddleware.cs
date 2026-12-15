@@ -1,4 +1,5 @@
-﻿    using Microsoft.AspNetCore.Http;
+﻿using ASP.MongoDb.API.Services;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Caching.Distributed;
 using System.Security.Cryptography;
 using System.Text;
@@ -9,12 +10,13 @@ namespace ASP.MongoDb.API.Middleware;
 public class SessionAuthorizationMiddleware
 {
     private readonly RequestDelegate _next;
-    private readonly IDistributedCache _cache;
 
-    public SessionAuthorizationMiddleware(RequestDelegate next, IDistributedCache cache)
+    private readonly RedisExample _redisExample;
+
+    public SessionAuthorizationMiddleware(RequestDelegate next, RedisExample redisExample)
     {
         _next = next;
-        _cache = cache;
+        _redisExample = redisExample;
     }
 
     public async Task InvokeAsync(HttpContext context)
@@ -43,9 +45,36 @@ public class SessionAuthorizationMiddleware
             return;
         }
 
+
         var hashedToken = TokenHelper.HashedThings(sessionToken);
 
-        var userId = await _cache.GetStringAsync($"session:{hashedToken}");
+
+
+        var session =
+    await _redisExample.GetSessionByToken(hashedToken);
+
+        if (session == null)
+        {
+            context.Response.StatusCode =
+                StatusCodes.Status401Unauthorized;
+
+            await context.Response.WriteAsync(
+                "Unauthorized access.");
+
+            return;
+        }
+        if (!session.IsActive)
+        {
+            context.Response.StatusCode =
+                StatusCodes.Status401Unauthorized;
+
+            await context.Response.WriteAsync(
+                "Session is inactive.");
+
+            return;
+        }
+        var userId = session.UserId;
+
         if (userId == null)
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;

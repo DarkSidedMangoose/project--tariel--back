@@ -238,7 +238,7 @@ namespace ASP.MongoDb.API.Controllers
                         return Unauthorized("შენ არ ხარ ადმინი და არც სესიის ტოკენი მოიძებნა ნახუი სისტემიდან");
                     }
                     var hashedSessionToken = TokenHelper.HashedThings(sessionToken);
-                    await _redisExample.RemoveSessionAsync($"session:{hashedSessionToken}");
+                    await _redisExample.RemoveSessionAsync(hashedSessionToken);
 
                     HttpContext.Session.Remove("session-token");
                     Response.Cookies.Append("session-token", "", new CookieOptions
@@ -420,7 +420,7 @@ namespace ASP.MongoDb.API.Controllers
                         return Unauthorized("სესიის ტოკენი არ მოიძებნა");
                     }
                     var hashedSessionToken = TokenHelper.HashedThings(sessionToken);
-                    await _redisExample.RemoveSessionAsync($"session:{hashedSessionToken}");
+                    await _redisExample.RemoveSessionAsync(hashedSessionToken);
 
                     HttpContext.Session.Remove("session-token");
                     Response.Cookies.Append("session-token", "", new CookieOptions
@@ -1086,7 +1086,23 @@ namespace ASP.MongoDb.API.Controllers
             try
             {
                 var hashedToken = TokenHelper.HashedThings(sessionToken);
-                var userId = await _redisExample.GetUserIdBySessionToken(hashedToken);
+                var session = await _redisExample.GetSessionByToken(hashedToken);
+
+                if (session == null)
+                {
+                    await _logger.WriteLogAsync(
+                        "ERROR",
+                        "Session ვერ მოიძებნა Redis-ში",
+                        "getUserIdViaSessionToken");
+
+                    return null;
+                }
+
+                if (!session.IsActive)
+                {
+                    return null;
+                }
+                var userId = session.UserId;
 
                 if (string.IsNullOrEmpty(userId))
                 {
@@ -1121,7 +1137,28 @@ namespace ASP.MongoDb.API.Controllers
             try
             {
                 var hashedToken = TokenHelper.HashedThings(sessionToken);
-                var userId = await _redisExample.GetUserIdBySessionToken(hashedToken);
+                var session = await _redisExample.GetSessionByToken(hashedToken);
+
+                if (session == null)
+                {
+                    await _logger.WriteLogAsync(
+                        "ERROR",
+                        "Session ვერ მოიძებნა Redis-ში",
+                        "getUserIdViaSessionToken");
+
+                    return null;
+                }
+
+                if (!session.IsActive)
+                {
+                    await _logger.WriteLogAsync(
+                        "ERROR",
+                        $"Session არ არის აქტიური UserId: {session.UserId}",
+                        "GetValidUserAsync");
+
+                    return null;
+                }
+                var userId = session.UserId;
 
                 if (string.IsNullOrEmpty(userId))
                 {

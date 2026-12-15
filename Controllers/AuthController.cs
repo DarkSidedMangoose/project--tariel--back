@@ -12,6 +12,7 @@ using System.Net;
 using System.Net.Mail;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using static ASP.MongoDb.API.Controllers.TasksController;
 
 namespace ASP.MongoDb.API.Controllers
@@ -26,9 +27,11 @@ namespace ASP.MongoDb.API.Controllers
         private readonly FileLogger _logger;
         private readonly IHubContext<NotificationHub> _hubContext;
         private readonly ISessionRepository _sessionRepository;
+        private readonly RedisExample _redisExample;
 
 
-        public AuthController(IUserRepository userRepository, IConfiguration configuration, IDistributedCache cache, IConfiguration configurationLogger, IHubContext<NotificationHub>  hubContext, ISessionRepository sessionRepository)
+
+        public AuthController(IUserRepository userRepository, IConfiguration configuration, IDistributedCache cache, IConfiguration configurationLogger, IHubContext<NotificationHub> hubContext, ISessionRepository sessionRepository, RedisExample redisExample)
         {
             _userRepository = userRepository ?? throw new ArgumentNullException(nameof(userRepository));
             _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
@@ -36,9 +39,10 @@ namespace ASP.MongoDb.API.Controllers
             _logger = new FileLogger(configurationLogger, "AuthApi");
             _hubContext = hubContext;
             _sessionRepository = sessionRepository;
+            _redisExample = redisExample;
         }
         [HttpPost("eraseSessionToken")]
-        public async Task<IActionResult> EraseSessionToken([FromServices] IDistributedCache cache)
+        public async Task<IActionResult> EraseSessionToken()
         {
             await _logger.WriteLogAsync("INFO", " მოთხოვნა დაიწყო", "eraseSessionToken");
 
@@ -50,14 +54,22 @@ namespace ASP.MongoDb.API.Controllers
             }
 
             var hashedToken = TokenHelper.HashedThings(sessionToken);
-            var userId = await cache.GetStringAsync($"session:{hashedToken}");
+            var session = await _redisExample.GetSessionByToken(hashedToken);
+
+            if (session == null)
+            {
+                await _logger.WriteLogAsync("ERROR", " Redis-ში ვერ მოიძებნა UserId sessionToken-ით", "eraseSessionToken");
+                return Unauthorized("სესიის ტოკენი ვერ მოიძებნა რედისში");
+            }
+
+            var userId = session.UserId;
             if (string.IsNullOrEmpty(userId))
             {
                 await _logger.WriteLogAsync("ERROR", " Redis-ში ვერ მოიძებნა UserId sessionToken-ით", "eraseSessionToken");
                 return Unauthorized("სესიის ტოკენი ვერ მოიძებნა რედისში");
             }
 
-            await cache.RemoveAsync($"session:{hashedToken}");
+            await _cache.RemoveAsync($"session:{hashedToken}");
 
             HttpContext.Response.Cookies.Append("session-token", "", new CookieOptions
             {
@@ -148,7 +160,7 @@ namespace ASP.MongoDb.API.Controllers
 
             var sessionToken = HttpContext.Request.Cookies["session-token"];
             var hashedToken = TokenHelper.HashedThings(sessionToken);
-            await _cache.RemoveAsync($"session:{hashedToken}");
+            await _redisExample.RemoveSessionAsync(hashedToken);
 
             HttpContext.Session.Remove("session-token");
 
@@ -178,33 +190,59 @@ namespace ASP.MongoDb.API.Controllers
             }
 
             var hashedToken = TokenHelper.HashedThings(sessionToken);
-            var userId = await cache.GetStringAsync($"session:{hashedToken}");
-            if (string.IsNullOrEmpty(userId))
+            var session =
+           await _redisExample.GetSessionByToken(hashedToken);
+
+            if (session == null)
             {
-                await _logger.WriteLogAsync("ERROR", " Redis-ში ვერ მოიძებნა UserId sessionToken-ით", "updateSessionToken");
-                return Unauthorized("Redis-ში სესიის ტოკენი ვერ მოიძებნა.");
+                await _logger.WriteLogAsync(
+                    "ERROR",
+                    "სესია ვერ მოიძებნა Redis-ში",
+                    "updateSessionToken");
+
+                return Unauthorized(
+                    "სესია ვერ მოიძებნა Redis-ში.");
             }
 
-            await cache.RemoveAsync($"session:{hashedToken}");
+            await _cache.RemoveAsync($"session:{hashedToken}");
 
             var newToken = GenerateSecureToken();
+            var newTokenHashed =
+                TokenHelper.HashedThings(newToken);
+
             var expiration = TimeSpan.FromMinutes(30);
-            var newTokenHashed = TokenHelper.HashedThings(newToken);
 
-            await cache.SetStringAsync($"session:{newTokenHashed}", userId, new DistributedCacheEntryOptions
-            {
-                AbsoluteExpirationRelativeToNow = expiration
-            });
+            session.LastHeartbeat = DateTime.UtcNow;
+            session.LastActivity = DateTime.UtcNow;
+            session.SessionId = newTokenHashed;
 
-            HttpContext.Response.Cookies.Append("session-token", newToken, new CookieOptions
-            {
-                HttpOnly = true,
-                Secure = true,
-                SameSite = SameSiteMode.Strict,
-                Expires = DateTime.UtcNow.Add(expiration)
-            });
+            var sessionJson =
+                JsonSerializer.Serialize(session);
 
-            await _logger.WriteLogAsync("SUCCESS", $" წარმატებით განახლდა UserId: {userId}", "updateSessionToken");
+            await _cache.SetStringAsync(
+                $"session:{newTokenHashed}",
+                sessionJson,
+                new DistributedCacheEntryOptions
+                {
+                    AbsoluteExpirationRelativeToNow =
+                        expiration
+                });
+
+            Response.Cookies.Append(
+                "session-token",
+                newToken,
+                new CookieOptions
+                {
+                    HttpOnly = true,
+                    Secure = true,
+                    SameSite = SameSiteMode.Strict,
+                    Expires = DateTime.UtcNow.Add(expiration)
+                });
+
+            await _logger.WriteLogAsync(
+                "SUCCESS",
+                $"სესია წარმატებით განახლდა UserId: {session.UserId}",
+                "updateSessionToken");
             return Ok(new { message = "სესიის ტოკენი წარმატებით განახლდა" });
         }
 
@@ -355,7 +393,21 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
             var expiration = TimeSpan.FromMinutes(30);
 
             var hashedToken = TokenHelper.HashedThings(uniqueId);
-            await _cache.SetStringAsync($"session:{hashedToken}", request.UserId,
+            var session = new SessionInfo
+            {
+                SessionId = hashedToken,
+                UserId = request.UserId,
+                ConnectionId = null,
+                CreatedAt = DateTime.UtcNow,
+                LastActivity = DateTime.UtcNow,
+                LastHeartbeat = DateTime.UtcNow,
+                IsActive = true
+            };
+
+
+            var sessionJson = JsonSerializer.Serialize(session);
+
+            await _cache.SetStringAsync($"session:{hashedToken}", sessionJson,
                 new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = expiration });
 
             var cookieOptions = new CookieOptions
@@ -415,10 +467,20 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
 }
 
 
+public class SessionInfo
+{
+    public string SessionId { get; set; } = null!;
+    public string UserId { get; set; } = null!;
+    public string? ConnectionId { get; set; }
 
+    public DateTime CreatedAt { get; set; }
 
+    public DateTime LastActivity { get; set; }
 
+    public DateTime LastHeartbeat { get; set; }
 
+    public bool IsActive { get; set; }
+}
 
 
 
