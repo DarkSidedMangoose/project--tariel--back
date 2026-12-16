@@ -53,6 +53,7 @@ namespace ASP.MongoDb.API.Controllers
                 return Unauthorized("სესიის ტოკენი ვერ მოიძებნა cookie-დან");
             }
 
+            
             var hashedToken = TokenHelper.HashedThings(sessionToken);
             var session = await _redisExample.GetSessionByToken(hashedToken);
 
@@ -102,7 +103,7 @@ namespace ASP.MongoDb.API.Controllers
                     return BadRequest("ვერ მოხერხდა userId-ს მიღება");
                 }else if(info.sessionId == null)
                 {
-                    return BadRequest("მომხმარებლის სესიის აიდი ვერ მივიღეთ");
+                    return BadRequest("მომხმარებლის სესიის id პრობლემა");
                 }
             var user = await _userRepository.GetByIdAsync(info.userId);
                 if(user == null)
@@ -115,34 +116,41 @@ namespace ASP.MongoDb.API.Controllers
                 await _userRepository.UpdateAsync(user.id, user);
             await _hubContext.Clients.Client(info.sessionId).SendAsync("forceLogout");
 
-                var georgianTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
-                var georgianNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, georgianTimeZone);
-                var todayGeorgianDate = georgianNow.Date;
+                var hashedToken = TokenHelper.HashedThings(info.sessionId);
 
-                var allSession = await _sessionRepository.GetAllAsync();
-                var todaySession = allSession?.LastOrDefault(s =>
-                    TimeZoneInfo.ConvertTimeFromUtc(s.day, georgianTimeZone).Date == todayGeorgianDate);
+                var session = await _redisExample.GetSessionByToken(hashedToken);
 
-                if (todaySession != null)
+                if (session != null)
                 {
-                    var userSession = todaySession.CurrentDaySessions
-                        .FirstOrDefault(s => s.connectionId == info.sessionId);
 
-                    if (userSession != null)
+                    var mongoSession = await _sessionRepository.GetBySessionIdAsync(session.id);
+                    if (mongoSession != null)
                     {
-                        userSession.status = false;
-                        userSession.whenDisconnected = georgianNow.ToString("HH:mm:ss");
+                        // Georgian time
+                        var georgianTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
+                        var utcNow = DateTime.UtcNow;
+                        var georgianNow = TimeZoneInfo.ConvertTimeFromUtc(utcNow, georgianTimeZone);
+                        var georgianToday = georgianNow.Date;
 
-                        Console.WriteLine($"Updating MongoDB for connection {info.sessionId}");
+                        var dayKey = georgianNow.ToString("yyyy-MM-dd");
 
-                        NotificationHub.RemoveConnection(info.sessionId);
 
-                        await _sessionRepository.UpdateAsync(todaySession.id, todaySession);
 
-                        // აქაც ვაგზავნით Admin ჯგუფში
-                        await _hubContext.Clients.Group("Admins").SendAsync("UsersUpdate");
+                        var time = georgianNow.ToString("HH:mm:ss");
+                        mongoSession.LastActivity = utcNow;
+                        mongoSession.LastActivityGeorgiaTime = time;
+                        mongoSession.IsActive = false;
+
+                        await _sessionRepository.UpdateAsync(mongoSession.id, mongoSession);
                     }
                 }
+
+                //გასასწორებელი
+
+
+                // აქაც ვაგზავნით Admin ჯგუფში
+                await _hubContext.Clients.Group("Admins").SendAsync("UsersUpdate");
+                    
             }
             return Ok("yes");
         }
@@ -158,8 +166,37 @@ namespace ASP.MongoDb.API.Controllers
                 return Unauthorized("Id-იყო null");
             }
 
+            
+
             var sessionToken = HttpContext.Request.Cookies["session-token"];
             var hashedToken = TokenHelper.HashedThings(sessionToken);
+
+            var session = await _redisExample.GetSessionByToken(hashedToken);
+
+            if(session != null)
+            {
+
+            var mongoSession = await _sessionRepository.GetBySessionIdAsync(session.id);
+            if(mongoSession != null)
+                {
+                    // Georgian time
+                    var georgianTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
+                    var utcNow = DateTime.UtcNow;
+                    var georgianNow = TimeZoneInfo.ConvertTimeFromUtc(utcNow, georgianTimeZone);
+                    var georgianToday = georgianNow.Date;
+
+                    var dayKey = georgianNow.ToString("yyyy-MM-dd");
+
+
+
+                    var time = georgianNow.ToString("HH:mm:ss");
+                    mongoSession.LastActivity = utcNow;
+                    mongoSession.LastActivityGeorgiaTime = time;
+                    mongoSession.IsActive = false;
+
+                    await _sessionRepository.UpdateAsync(mongoSession.id, mongoSession);
+                }
+            }
             await _redisExample.RemoveSessionAsync(hashedToken);
 
             HttpContext.Session.Remove("session-token");
@@ -206,14 +243,30 @@ namespace ASP.MongoDb.API.Controllers
 
             await _cache.RemoveAsync($"session:{hashedToken}");
 
+            // Georgian time
+            var georgianTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
+            var utcNow = DateTime.UtcNow;
+            var georgianNow = TimeZoneInfo.ConvertTimeFromUtc(utcNow, georgianTimeZone);
+            var georgianToday = georgianNow.Date;
+
+            var dayKey = georgianNow.ToString("yyyy-MM-dd");
+
+
+
+            var time = georgianNow.ToString("HH:mm:ss");
+
             var newToken = GenerateSecureToken();
             var newTokenHashed =
                 TokenHelper.HashedThings(newToken);
 
             var expiration = TimeSpan.FromMinutes(30);
 
-            session.LastHeartbeat = DateTime.UtcNow;
-            session.LastActivity = DateTime.UtcNow;
+            session.LastHeartbeat = utcNow;
+            session.LastHeartBeatGeorgianTime = time;
+          
+
+            session.LastActivity = utcNow;
+            session.LastActivityGeorgiaTime = time;
             session.SessionId = newTokenHashed;
 
             var sessionJson =
@@ -392,15 +445,36 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
             var uniqueId = GenerateSecureToken();
             var expiration = TimeSpan.FromMinutes(30);
 
+            // Georgian time
+            var georgianTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
+            var utcNow = DateTime.UtcNow;
+            var georgianNow = TimeZoneInfo.ConvertTimeFromUtc(utcNow, georgianTimeZone);
+            var georgianToday = georgianNow.Date;
+
+            var dayKey = georgianNow.ToString("yyyy-MM-dd");
+
+
+
+            var time = georgianNow.ToString("HH:mm:ss");
+
+            var clientInfo = GetClientInfo();
+            Console.WriteLine(clientInfo.Browser);
+
             var hashedToken = TokenHelper.HashedThings(uniqueId);
-            var session = new SessionInfo
+            var session = new Session
             {
                 SessionId = hashedToken,
                 UserId = request.UserId,
                 ConnectionId = null,
-                CreatedAt = DateTime.UtcNow,
-                LastActivity = DateTime.UtcNow,
-                LastHeartbeat = DateTime.UtcNow,
+                CreatedAt = utcNow,
+                CreateAtGeorigaTime=time,
+                LastActivity = utcNow,
+                LastActivityGeorgiaTime=time,
+                LastHeartbeat = utcNow,
+                LastHeartBeatGeorgianTime=time,
+                browser = clientInfo.Browser,
+                device = clientInfo.Device,
+                ipAddress = clientInfo.IpAddress,
                 IsActive = true
             };
 
@@ -410,6 +484,9 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
             await _cache.SetStringAsync($"session:{hashedToken}", sessionJson,
                 new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = expiration });
 
+
+            var CurrentDaySession = await _sessionRepository.GetAllAsync();
+
             var cookieOptions = new CookieOptions
             {
                 HttpOnly = true,
@@ -418,7 +495,14 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
                 Expires = DateTime.UtcNow.Add(expiration)
             };
 
+           
+
             Response.Cookies.Append("session-token", uniqueId, cookieOptions);
+
+            
+
+          
+
 
             await _logger.WriteLogAsync("SUCCESS", $" წარმატებით შესრულდა UserId: {request.UserId}", "verifyMfa");
             return Ok(new { message = "მომხმარებელი წარმატებით დაუკავშირდა სისტემას" });
@@ -449,6 +533,42 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
             await smtp.SendMailAsync(mail);
         }
 
+
+        private (string Browser, string Device, string IpAddress) GetClientInfo()
+        {
+            var userAgent = Request.Headers["User-Agent"].ToString();
+
+            var browser = "Unknown";
+            var device = "Unknown";
+
+            if (userAgent.Contains("Edg/"))
+                browser = "Microsoft Edge";
+            else if (userAgent.Contains("Chrome/"))
+                browser = "Google Chrome";
+            else if (userAgent.Contains("Firefox/"))
+                browser = "Mozilla Firefox";
+            else if (userAgent.Contains("Safari/"))
+                browser = "Safari";
+
+            if (userAgent.Contains("Android"))
+                device = "Android";
+            else if (userAgent.Contains("iPhone"))
+                device = "iPhone";
+            else if (userAgent.Contains("iPad"))
+                device = "iPad";
+            else if (userAgent.Contains("Windows"))
+                device = "Windows PC";
+            else if (userAgent.Contains("Macintosh"))
+                device = "Mac";
+            else if (userAgent.Contains("Linux"))
+                device = "Linux";
+
+            var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString()
+                            ?? "Unknown";
+
+            return (browser, device, ipAddress);
+        }
+
         private async Task CreateMfaCodeAndSetInRedis(string userId, string userEmail)
         {
             var code = new Random().Next(100000, 999999).ToString();
@@ -467,20 +587,6 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
 }
 
 
-public class SessionInfo
-{
-    public string SessionId { get; set; } = null!;
-    public string UserId { get; set; } = null!;
-    public string? ConnectionId { get; set; }
-
-    public DateTime CreatedAt { get; set; }
-
-    public DateTime LastActivity { get; set; }
-
-    public DateTime LastHeartbeat { get; set; }
-
-    public bool IsActive { get; set; }
-}
 
 
 

@@ -10,6 +10,7 @@ using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
 using System.Threading.RateLimiting;
+using StackExchange.Redis;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -62,6 +63,14 @@ builder.Services.AddStackExchangeRedisCache(options =>
 {
     options.Configuration = builder.Configuration.GetConnectionString("RedisConnection");
 });
+builder.Services.AddSingleton<IConnectionMultiplexer>(sp =>
+{
+    var connectionString = builder.Configuration
+        .GetConnectionString("RedisConnection")
+        ?? throw new InvalidOperationException("Redis connection string missing");
+
+    return ConnectionMultiplexer.Connect(connectionString);
+});
 
 // ==================== MongoDB ====================
 builder.Services.Configure<MongoDbSettings>(builder.Configuration.GetSection("MongoDbSettings"));
@@ -96,7 +105,8 @@ builder.Services.AddScoped<IServerLogsRepository, ServerLogsRepository>();
 builder.Services.AddSingleton<RedisExample>(provider =>
 {
     var cache = provider.GetRequiredService<IDistributedCache>();
-    return new RedisExample(cache);
+    var redis = provider.GetRequiredService<IConnectionMultiplexer>();
+    return new RedisExample(cache,redis);
 });
 
 builder.Services.AddHostedService<HeartbeatService>();

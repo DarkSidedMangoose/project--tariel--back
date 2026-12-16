@@ -1,4 +1,6 @@
-﻿using Microsoft.Extensions.Caching.Distributed;
+﻿using ASP.MongoDb.API.Entities;
+using Microsoft.Extensions.Caching.Distributed;
+using StackExchange.Redis;
 using System.Text.Json;
 
 namespace ASP.MongoDb.API.Services
@@ -6,15 +8,45 @@ namespace ASP.MongoDb.API.Services
     public class RedisExample
     {
         private readonly IDistributedCache _cache;
+        private readonly IConnectionMultiplexer _redis;
 
-        public RedisExample(IDistributedCache cache)
+        public RedisExample(IDistributedCache cache,IConnectionMultiplexer redis)
         {
             _cache = cache ?? throw new ArgumentNullException(nameof(cache));
+            _redis = redis ?? throw new ArgumentNullException(nameof(redis));
         }
 
         // Create a session for a user
 
-        public async Task<SessionInfo?> GetSessionByToken(string sessionToken)
+        public async Task<List<Session>> GetAllSessionsAsync()
+        {
+            var sessions = new List<Session>();
+
+            var db = _redis.GetDatabase();
+
+            var endpoint = _redis.GetEndPoints().First();
+            var server = _redis.GetServer(endpoint);
+
+            await foreach (var key in server.KeysAsync(
+                database: db.Database,
+                pattern: "session:*"))
+            {
+                var json = await _cache.GetStringAsync(key.ToString());
+
+                if (string.IsNullOrEmpty(json))
+                    continue;
+
+                var session = JsonSerializer.Deserialize<Session>(json);
+
+                if (session != null)
+                {
+                    sessions.Add(session);
+                }
+            }
+
+            return sessions;
+        }
+        public async Task<Session?> GetSessionByToken(string sessionToken)
         {
             if (string.IsNullOrEmpty(sessionToken))
             {
@@ -28,12 +60,12 @@ namespace ASP.MongoDb.API.Services
                 return null;
             }
 
-            return JsonSerializer.Deserialize<SessionInfo>(json);
+            return JsonSerializer.Deserialize<Session>(json);
         }
 
         public async Task UpdateSession(
             string sessionToken,
-            SessionInfo session,
+            Session session,
             TimeSpan? expiration = null)
             {
                 var options = new DistributedCacheEntryOptions

@@ -1,13 +1,26 @@
-﻿using ASP.MongoDb.API.Repository;
+﻿using ASP.MongoDb.API.Entities;
+using ASP.MongoDb.API.Repository;
+using ASP.MongoDb.API.Services;
 using ASP.MongoDb.API.SignalIR;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using static ASP.MongoDb.API.Controllers.TasksController;
 
 public class HeartbeatService : BackgroundService
 {
     private readonly IHubContext<NotificationHub> _hubContext;
     private readonly IServiceScopeFactory _scopeFactory;
 
-    public HeartbeatService(IHubContext<NotificationHub> hubContext, IServiceScopeFactory scopeFactory)
+    // Timeout — რამდენი ხანი თუ არ მოვიდა Pong, offline-ად ჩავთვალოთ
+    private static readonly TimeSpan HeartbeatTimeout = TimeSpan.FromMinutes(2);
+
+    // რამდენ ხანში ერთხელ გავაგზავნოთ Ping
+    private static readonly TimeSpan PingInterval = TimeSpan.FromSeconds(30);
+
+    public HeartbeatService(
+        IHubContext<NotificationHub> hubContext,
+        IServiceScopeFactory scopeFactory)
     {
         _hubContext = hubContext;
         _scopeFactory = scopeFactory;
@@ -15,61 +28,97 @@ public class HeartbeatService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        // Ping ყოველ 30 წამში
         while (!stoppingToken.IsCancellationRequested)
         {
-            Console.WriteLine("ping sent");
-            await _hubContext.Clients.All.SendAsync("Ping");
-
-            var now = DateTime.UtcNow;
-            foreach (var kvp in NotificationHub.GetActiveConnections())
+            try
             {
-                // Timeout 2 წუთი
-                if ((now - kvp.Value) > TimeSpan.FromMinutes(2))
-                {
-                    using var scope = _scopeFactory.CreateScope();
-                    var sessionRepo = scope.ServiceProvider.GetRequiredService<ISessionRepository>();
+                // 1. ყველა კლიენტს ვუგზავნით Ping-ს
+                Console.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] Ping sent to all clients");
+                await _hubContext.Clients.All.SendAsync("Ping", cancellationToken: stoppingToken);
 
-                    await MarkConnectionInactive(sessionRepo, kvp.Key);
-                }
+                // 2. ვამოწმებთ ვის აქვს ძველი LastHeartbeat
+                await CheckInactiveSessionsAsync();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"HeartbeatService error: {ex.Message}");
             }
 
-            // შემდეგი Ping‑ამდე დაველოდოთ 30 წამს
-            await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
+            // 3. ველოდებით შემდეგ ციკლს
+            await Task.Delay(PingInterval, stoppingToken);
         }
     }
 
-    private async Task MarkConnectionInactive(ISessionRepository sessionRepository, string connectionId)
+    private async Task CheckInactiveSessionsAsync()
     {
-        Console.WriteLine($"ConnectionIdInInactive = {connectionId}");
+        using var scope = _scopeFactory.CreateScope();
+
+        var redisExample = scope.ServiceProvider
+            .GetRequiredService<RedisExample>();
+        var sessionRepository = scope.ServiceProvider.GetRequiredService<ISessionRepository>();
+
+        var sessions = await redisExample.GetAllSessionsAsync();
 
         var georgianTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
-        var georgianNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, georgianTimeZone);
-        var todayGeorgianDate = georgianNow.Date;
+        var utcNow = DateTime.UtcNow;
+        var georgianNow = TimeZoneInfo.ConvertTimeFromUtc(utcNow, georgianTimeZone);
+        var georgianToday = georgianNow.Date;
 
-        var allSession = await sessionRepository.GetAllAsync();
-        var todaySession = allSession?.LastOrDefault(s =>
-            TimeZoneInfo.ConvertTimeFromUtc(s.day, georgianTimeZone).Date == todayGeorgianDate);
+        var dayKey = georgianNow.ToString("yyyy-MM-dd");
 
-        if (todaySession != null)
+
+
+        var time = georgianNow.ToString("HH:mm:ss");
+
+
+        foreach (var session in sessions)
         {
-            var userSession = todaySession.CurrentDaySessions
-                .FirstOrDefault(s => s.connectionId == connectionId);
-
-            if (userSession != null)
+            if(session.IsActive == false)
             {
-                userSession.status = false;
-                userSession.whenDisconnected = georgianNow.ToString("HH:mm:ss");
-
-                Console.WriteLine($"Updating MongoDB for connection {connectionId}");
-
-                NotificationHub.RemoveConnection(connectionId);
-
-                await sessionRepository.UpdateAsync(todaySession.id, todaySession);
-
-                // ❗ აქაც ვაგზავნით Admin ჯგუფში
-                await _hubContext.Clients.Group("Admins").SendAsync("UsersUpdate");
+                var mongoSession = await sessionRepository.GetBySessionIdAsync(session.SessionId);
+                if(mongoSession != null)
+                {
+                    mongoSession.IsActive = false;
+                    await sessionRepository.UpdateAsync(mongoSession.id, mongoSession);
+                }
+               
+                await redisExample.RemoveSessionAsync(session.SessionId);
             }
+            else
+            {
+
+
+
+            var timeDifference = utcNow - session.LastHeartbeat;
+            if (session.ConnectionId == null &&
+       timeDifference > HeartbeatTimeout)
+            {
+
+                    var mongoSession = await sessionRepository.GetBySessionIdAsync(session.SessionId);
+                    if (mongoSession != null)
+                    {
+                        mongoSession.IsActive = false;
+                        await sessionRepository.UpdateAsync(mongoSession.id, mongoSession);
+                    }
+
+                    await redisExample.RemoveSessionAsync(session.SessionId);
+                } else if(timeDifference > HeartbeatTimeout)
+            {
+                    var mongoSession = await sessionRepository.GetBySessionIdAsync(session.SessionId);
+                    if (mongoSession != null)
+                    {
+                        mongoSession.IsActive = false;
+                        await sessionRepository.UpdateAsync(mongoSession.id, mongoSession);
+                    }
+
+                    await redisExample.RemoveSessionAsync(session.SessionId);
+
+                }
+
+            }
+
+
         }
     }
-}
+
+        }
