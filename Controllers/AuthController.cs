@@ -90,6 +90,7 @@ namespace ASP.MongoDb.API.Controllers
         {
             public string userId { get; set; }
             public string sessionId { get; set; }
+            public string connectionId { get; set; }
         }
 
         [HttpPost("outUnauthorizedSession")]
@@ -114,16 +115,16 @@ namespace ASP.MongoDb.API.Controllers
                 user.isAdminBloked = true;
 
                 await _userRepository.UpdateAsync(user.id, user);
-            await _hubContext.Clients.Client(info.sessionId).SendAsync("forceLogout");
 
-                var hashedToken = TokenHelper.HashedThings(info.sessionId);
 
-                var session = await _redisExample.GetSessionByToken(hashedToken);
+                var session = await _redisExample.GetSessionByToken(info.sessionId);
 
                 if (session != null)
                 {
+            await _hubContext.Clients.Client(info.connectionId).SendAsync("forceLogout");
 
-                    var mongoSession = await _sessionRepository.GetBySessionIdAsync(session.id);
+                    Console.WriteLine(session.ConnectionId);
+                    var mongoSession = await _sessionRepository.GetBySessionIdAsync(session.SessionId);
                     if (mongoSession != null)
                     {
                         // Georgian time
@@ -143,6 +144,7 @@ namespace ASP.MongoDb.API.Controllers
 
                         await _sessionRepository.UpdateAsync(mongoSession.id, mongoSession);
                     }
+                //await _redisExample.RemoveSessionAsync(session.SessionId);
                 }
 
                 //გასასწორებელი
@@ -176,9 +178,10 @@ namespace ASP.MongoDb.API.Controllers
             if(session != null)
             {
 
-            var mongoSession = await _sessionRepository.GetBySessionIdAsync(session.id);
+            var mongoSession = await _sessionRepository.GetBySessionIdAsync(session.SessionId);
             if(mongoSession != null)
                 {
+                    Console.WriteLine("happend");
                     // Georgian time
                     var georgianTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
                     var utcNow = DateTime.UtcNow;
@@ -255,9 +258,30 @@ namespace ASP.MongoDb.API.Controllers
 
             var time = georgianNow.ToString("HH:mm:ss");
 
+
             var newToken = GenerateSecureToken();
             var newTokenHashed =
                 TokenHelper.HashedThings(newToken);
+
+            var mongoSession = await _sessionRepository.GetBySessionIdAsync(session.SessionId);
+            if(mongoSession != null)
+            {
+            mongoSession.LastHeartbeat = utcNow;
+            mongoSession.LastHeartBeatGeorgianTime = time;
+
+
+            mongoSession.LastActivity = utcNow;
+            mongoSession.LastActivityGeorgiaTime = time;
+            mongoSession.SessionId = newTokenHashed;
+
+                await _sessionRepository.UpdateAsync(mongoSession.id, mongoSession);
+
+            } else
+            {
+                return BadRequest(
+                   "სესია ვერ მოიძებებნა ბაზაში");
+
+            }
 
             var expiration = TimeSpan.FromMinutes(30);
 
@@ -325,8 +349,8 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
         return Unauthorized("მომხმარებელი დაბლოკილია 15 წუთით.");
     }
 
-    var users = await _userRepository.GetAllAsync();
-    var user = users.FirstOrDefault(u => u.username == loginRequest.Username);
+    
+    var user = await _userRepository.GetByUsername(loginRequest.Username);
 
     if (user == null )
     {
@@ -449,11 +473,9 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
             var georgianTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
             var utcNow = DateTime.UtcNow;
             var georgianNow = TimeZoneInfo.ConvertTimeFromUtc(utcNow, georgianTimeZone);
-            var georgianToday = georgianNow.Date;
-
-            var dayKey = georgianNow.ToString("yyyy-MM-dd");
 
 
+            var user = await _userRepository.GetByIdAsync(request.UserId);
 
             var time = georgianNow.ToString("HH:mm:ss");
 
@@ -461,10 +483,14 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
             Console.WriteLine(clientInfo.Browser);
 
             var hashedToken = TokenHelper.HashedThings(uniqueId);
+
+            if(user != null && user.id != null && user.fullname != null)
+            {
             var session = new Session
             {
                 SessionId = hashedToken,
-                UserId = request.UserId,
+                UserId = user.id,
+                UserName = user.fullname,
                 ConnectionId = null,
                 CreatedAt = utcNow,
                 CreateAtGeorigaTime=time,
@@ -476,8 +502,8 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
                 device = clientInfo.Device,
                 ipAddress = clientInfo.IpAddress,
                 IsActive = true
-            };
 
+            };
 
             var sessionJson = JsonSerializer.Serialize(session);
 
@@ -506,6 +532,12 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
 
             await _logger.WriteLogAsync("SUCCESS", $" წარმატებით შესრულდა UserId: {request.UserId}", "verifyMfa");
             return Ok(new { message = "მომხმარებელი წარმატებით დაუკავშირდა სისტემას" });
+            }else
+            {
+                return BadRequest("MFA პრობლემა");
+            }
+
+
         }
 
         private string GenerateSecureToken(int size = 32)

@@ -12,6 +12,7 @@ namespace ASP.MongoDb.API.Entities
 
         public string SessionId { get; set; } = null!;
         public string UserId { get; set; } = null!;
+        public string UserName { get; set; } = null!;
         public string? ConnectionId { get; set; }
 
         public DateTime CreatedAt { get; set; }

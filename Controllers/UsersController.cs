@@ -592,31 +592,16 @@ namespace ASP.MongoDb.API.Controllers
 
                 if (!await _userRoles.HasRole(userId, "Admin"))
                 {
-                    var userWhoTakeAction = await _repository.GetByIdAsync(userId);
-                    if (userWhoTakeAction != null)
-                    {
-                        userWhoTakeAction.status = "არა აქტიური";
-                        await _repository.UpdateAsync(userId, userWhoTakeAction);
+                    await _logger.WriteLogAsync(
+                        "WARNING",
+                        $"მომხმარებელს {userId} არ აქვს Admin-ის უფლება",
+                        "CheckAdminPermission"
+                    );
 
-                        session.IsActive = false;
-
-                        await _redisExample.UpdateSession(
-                            session.SessionId,
-                            session
-                        );
-                    }
-
-                    HttpContext.Session.Remove("session-token");
-                    Response.Cookies.Append("session-token", "", new CookieOptions
-                    {
-                        Expires = DateTime.UtcNow.AddDays(-1),
-                        HttpOnly = true,
-                        Secure = true,
-                        SameSite = SameSiteMode.Strict
-                    });
-
-                    await _logger.WriteLogAsync("ERROR", $" მომხმარებელი {userId} სცადა ადმინის უფლების გარეშე მოქმედება და დაბლოკილია", "CheckAdminPermission");
-                    return (null, Unauthorized("წვდომა შეზღუდულია არ ხარ ადმინი მომხმარებელი დაბლოკილია"));
+                    return (
+                        null,
+                        StatusCode(403, "წვდომა აკრძალულია")
+                    );
                 }
 
                 await _logger.WriteLogAsync("SUCCESS", $" წარმატებით გაიარა UserId: {userId}", "CheckAdminPermission");

@@ -3,6 +3,7 @@ using ASP.MongoDb.API.Security.Permissions;
 using ASP.MongoDb.API.Services;
 using DocumentFormat.OpenXml.Bibliography;
 using Microsoft.AspNetCore.Mvc;
+using System.Text.Json;
 using static ASP.MongoDb.API.Controllers.TasksController;
 
 namespace ASP.MongoDb.API.Controllers
@@ -43,11 +44,14 @@ namespace ASP.MongoDb.API.Controllers
             try
             {
 
-                var a = await _sessionRepository.GetAllAsync();
-                var last = a.LastOrDefault();
-                await _logger.WriteLogAsync("SUCCESS", $"მოთხოვნა წარმატებით შესრულდა", "getSessions");
+                var currentSessions = await _redisExample.GetAllSessionsAsync();
 
-                return Ok(last);
+                Console.WriteLine($"Sessions Count: {currentSessions.Count}");
+
+                var json = JsonSerializer.Serialize(currentSessions);
+                Console.WriteLine(json);
+
+                return Ok(currentSessions);
             }
             catch (Exception ex)
             {

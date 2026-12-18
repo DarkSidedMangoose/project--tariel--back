@@ -45,12 +45,12 @@ namespace ASP.MongoDb.API.SignalIR
 
             var session = await GetSession();
 
-            if (session != null)
+            if (session == null || !session.IsActive)
             {
-                if(!session.IsActive) {
-                    await base.OnConnectedAsync();
-                    return;
-                }
+                Context.Abort();
+                return;
+            }
+           
 
                
 
@@ -58,44 +58,47 @@ namespace ASP.MongoDb.API.SignalIR
                 var user = await _userRepository.GetByIdAsync(session.UserId);
                 if (user == null)
                 {
-                    await base.OnConnectedAsync();
+                    Context.Abort();
                     return;
                 }
 
-              
 
 
-                session.ConnectionId = Context.ConnectionId;
-                session.LastActivity = DateTime.UtcNow;
-                session.LastActivityGeorgiaTime = time;
-                session.LastHeartbeat = DateTime.UtcNow;
-                session.LastHeartBeatGeorgianTime = time;
 
-                await _redisExample.UpdateSession(
-                    session.SessionId,
-                    session
-                );
+                var connected = await _redisExample.SetConnectionAsync(
+                     session.SessionId,
+                     Context.ConnectionId,
+                     utcNow,
+                     time
+                 );
 
-                var mongoSession = await _sessionRepository.GetBySessionIdAsync(session.SessionId);
+                if (!connected)
+                {
+                    Context.Abort();
+                    return;
+                }
+
+            Context.Items["SessionId"] = session.SessionId;
+            Context.Items["UserId"] = session.UserId;
+
+            var mongoSession = await _sessionRepository.GetBySessionIdAsync(session.SessionId);
+
                 if (mongoSession != null)
                 {
-                    mongoSession.ConnectionId = session.ConnectionId;
-
-                    mongoSession.LastActivity = utcNow;
-                    mongoSession.LastActivityGeorgiaTime = time;
-                    mongoSession.LastHeartbeat = utcNow;
-                    mongoSession.LastHeartBeatGeorgianTime = time;
-
-
-                    await _sessionRepository.UpdateAsync(mongoSession.id, mongoSession);
+                    await _sessionRepository.UpdateConnectionAsync(
+                        session.SessionId,
+                        Context.ConnectionId,
+                        utcNow,
+                        time
+                    );
                 }
                 else
                 {
                     mongoSession = new Session()
                     {
-
                         SessionId = session.SessionId,
                         UserId = session.UserId,
+                        UserName = session.UserName,
                         ConnectionId = Context.ConnectionId,
                         CreatedAt = utcNow,
                         CreateAtGeorigaTime = time,
@@ -107,7 +110,6 @@ namespace ASP.MongoDb.API.SignalIR
                         device = session.device,
                         ipAddress = session.ipAddress,
                         IsActive = session.IsActive
-
                     };
 
                     await _sessionRepository.CreateAsync(mongoSession);
@@ -120,7 +122,7 @@ namespace ASP.MongoDb.API.SignalIR
                     await Clients.Group("Admins").SendAsync("UsersUpdate");
                 Console.WriteLine($"User Connected: {session.UserId}, ConnectionId: {Context.ConnectionId}");
 
-            }
+            
 
 
 
@@ -135,68 +137,71 @@ namespace ASP.MongoDb.API.SignalIR
 
 
             await base.OnConnectedAsync();
+            
         }
         // Called when a client disconnects
         public override async Task OnDisconnectedAsync(Exception? exception)
-{
+        {
             // Georgian time
-            var georgianTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
+            var georgianTimeZone =
+                TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
 
             var utcNow = DateTime.UtcNow;
-            var georgianNow = TimeZoneInfo.ConvertTimeFromUtc(utcNow, georgianTimeZone);
 
-            var dayKey = georgianNow.ToString("yyyy-MM-dd");
-            var time = georgianNow.ToString("HH:mm:ss");
-            var session = await GetSession();
-
-            if (session != null)
-            {
-                session.ConnectionId = null;
-                session.LastActivityGeorgiaTime = time;
-                session.LastActivity = DateTime.UtcNow;
-                session.LastHeartbeat = DateTime.UtcNow;
-                session.LastHeartBeatGeorgianTime = time;
-                await _redisExample.UpdateSession(
-                    session.SessionId,
-                    session
+            var georgianNow =
+                TimeZoneInfo.ConvertTimeFromUtc(
+                    utcNow,
+                    georgianTimeZone
                 );
 
-                var mongoSession = await _sessionRepository.GetBySessionIdAsync(session.SessionId);
-                    if(mongoSession != null)
-                {
+            var time = georgianNow.ToString("HH:mm:ss");
 
-                    mongoSession.ConnectionId = null;
-                    mongoSession.LastActivityGeorgiaTime = time;
-                    mongoSession.LastActivity = DateTime.UtcNow;
-                    mongoSession.LastHeartbeat = DateTime.UtcNow;
-                    mongoSession.LastHeartBeatGeorgianTime = time;
-
-                    await _sessionRepository.UpdateAsync(mongoSession.id, mongoSession);
-                }
-                else
-                {
-                    await base.OnConnectedAsync();
-                    return;
-
-                }
-
-
-
-                Console.WriteLine($"User Disconnected: {session.UserId}, ConnectionId: {Context.ConnectionId}");
-                await Clients.Group("Admins").SendAsync("UsersUpdate");
+            // SessionId-ის მიღება Context.Items-დან
+            if (!Context.Items.TryGetValue("SessionId", out var sessionIdObject)
+                || sessionIdObject is not string sessionId)
+            {
+                await base.OnDisconnectedAsync(exception);
+                return;
             }
 
-           
+            // UserId-ის მიღება
+            var userId = Context.Items.TryGetValue("UserId", out var userIdObject)
+                ? userIdObject as string
+                : null;
 
+            // Redis-ში ConnectionId-ის ატომური წაშლა
+            var removed = await _redisExample.RemoveConnectionIfMatchesAsync(
+                sessionId,
+                Context.ConnectionId
+            );
 
-            
+            if (removed)
+            {
+                // MongoDB-ში შესაბამისი ConnectionId-ის წაშლა
+                await _sessionRepository.RemoveConnectionIfMatchesAsync(
+                    sessionId,
+                    Context.ConnectionId,
+                    utcNow,
+                    time
+                );
 
+                Console.WriteLine(
+                    $"User Disconnected: {userId}, ConnectionId: {Context.ConnectionId}"
+                );
+
+                // Admin-ის ინფორმირება
+                await Clients.Group("Admins").SendAsync("UsersUpdate");
+            }
+            else
+            {
+                Console.WriteLine(
+                    $"Old connection ignored: {Context.ConnectionId}"
+                );
+            }
 
             await base.OnDisconnectedAsync(exception);
-}
+        }
 
-
-       
 
         // Send data to a specific user
         public async Task SendDataToUser(string userId, string message)
@@ -210,20 +215,33 @@ namespace ASP.MongoDb.API.SignalIR
         // Heartbeat Pong
         public async Task Pong()
         {
-
-            Console.WriteLine("pong");
-            var session = await GetSession();
-
-            if (session != null)
+            if (!Context.Items.TryGetValue(
+                "SessionId",
+                out var sessionIdObject)
+                || sessionIdObject is not string sessionId)
             {
-                session.LastHeartbeat = DateTime.UtcNow;
-
-                await _redisExample.UpdateSession(
-                    session.SessionId,
-                    session
-                );
+                return;
             }
+
+            var updated = await _redisExample.UpdateHeartbeatAsync(
+                sessionId,
+                Context.ConnectionId
+            );
+
+            if (!updated)
+            {
+                Console.WriteLine(
+                    $"Heartbeat rejected: {Context.ConnectionId}"
+                );
+
+                return;
+            }
+
+            Console.WriteLine(
+                $"Heartbeat updated: {Context.ConnectionId}"
+            );
         }
+
 
         // Expose active connections for HeartbeatService
         public static IReadOnlyDictionary<string, DateTime> GetActiveConnections()
@@ -250,7 +268,7 @@ namespace ASP.MongoDb.API.SignalIR
             var hashedToken =
                 TokenHelper.HashedThings(sessionToken);
 
-            return await _redisExample.GetSessionByToken(hashedToken);
+            return await _redisExample.GetSessionWithoutRefreshAsync(hashedToken);
         }
     }
 }

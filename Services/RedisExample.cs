@@ -46,6 +46,29 @@ namespace ASP.MongoDb.API.Services
 
             return sessions;
         }
+
+
+
+        public async Task<Session?> GetSessionWithoutRefreshAsync(
+    string sessionId)
+        {
+            var db = _redis.GetDatabase();
+
+            var json = await db.HashGetAsync(
+                $"session:{sessionId}",
+                "data"
+            );
+
+            if (json.IsNullOrEmpty)
+                return null;
+
+            return JsonSerializer.Deserialize<Session>(
+                json.ToString()
+            );
+        }
+
+
+
         public async Task<Session?> GetSessionByToken(string sessionToken)
         {
             if (string.IsNullOrEmpty(sessionToken))
@@ -63,24 +86,44 @@ namespace ASP.MongoDb.API.Services
             return JsonSerializer.Deserialize<Session>(json);
         }
 
-        public async Task UpdateSession(
-            string sessionToken,
-            Session session,
-            TimeSpan? expiration = null)
-            {
-                var options = new DistributedCacheEntryOptions
+
+        public async Task<bool> DeactivateSessionAsync(string sessionId)
+        {
+            var db = _redis.GetDatabase();
+
+            const string script = @"
+        local json = redis.call('HGET', KEYS[1], 'data')
+
+        if not json then
+            return 0
+        end
+
+        local session = cjson.decode(json)
+
+        session.IsActive = false
+
+        redis.call(
+            'HSET',
+            KEYS[1],
+            'data',
+            cjson.encode(session)
+        )
+
+        return 1
+    ";
+
+            var result = await db.ScriptEvaluateAsync(
+                script,
+                new RedisKey[]
                 {
-                    AbsoluteExpirationRelativeToNow =
-                        expiration ?? TimeSpan.FromMinutes(30)
-                };
+            $"session:{sessionId}"
+                }
+            );
 
-                var json = JsonSerializer.Serialize(session);
-
-                await _cache.SetStringAsync(
-                    $"session:{sessionToken}",
-                    json,
-                    options);
+            return (long)result == 1;
         }
+
+        
 
         public async Task CreateSessionAsync(string userId, string sessionId, TimeSpan? expiration = null)
         {
@@ -92,7 +135,9 @@ namespace ASP.MongoDb.API.Services
 
             var options = new DistributedCacheEntryOptions
             {
-                AbsoluteExpirationRelativeToNow = expiration ?? TimeSpan.FromMinutes(30)
+                SlidingExpiration = TimeSpan.FromMinutes(30),
+
+                AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(8)
             };
 
             await _cache.SetStringAsync(sessionId, userId, options);
@@ -158,9 +203,158 @@ namespace ASP.MongoDb.API.Services
             await _cache.SetStringAsync($"lockout:{username}", "true", options);
         }
 
+        //რედისის ატომური განახლება ლუას სკრიპტით (თუ ემთხვევა connectionId ძველ ConnectionId-ს და ხოარ გვაქვს race condition-ი)
+        public async Task<bool> RemoveConnectionIfMatchesAsync(
+    string sessionId,
+    string connectionId)
+        {
+            var db = _redis.GetDatabase();
 
+            const string script = @"
+       local json = redis.call('HGET', KEYS[1], 'data')
 
+        if not json then
+            return 0
+        end
+
+        local session = cjson.decode(json)
+
+        if session.ConnectionId ~= ARGV[1] then
+            return 0
+        end
+
+        session.ConnectionId = cjson.null
+
+        redis.call(
+    'HSET',
+    KEYS[1],
+    'data',
+    cjson.encode(session)
+)
+
+        return 1
+    ";
+
+            var result = await db.ScriptEvaluateAsync(
+                script,
+                new RedisKey[]
+                {
+            $"session:{sessionId}"
+                },
+                new RedisValue[]
+                {
+            connectionId
+                }
+            );
+
+            return (long)result == 1;
+        }
+        //მსგავს ლუა სკიპტს ვიყენებთ onConnect-ში რათა race condition ავიცილოთ თავიდან.
+        public async Task<bool> SetConnectionAsync(
+      string sessionId,
+      string connectionId,
+      DateTime utcNow,
+      string georgianTime)
+        {
+            var db = _redis.GetDatabase();
+
+            const string script = @"
+        local json = redis.call('HGET', KEYS[1], 'data')
+
+        if not json then
+            return 0
+        end
+
+        local session = cjson.decode(json)
+
+        if session.IsActive ~= true then
+            return 0
+        end
+
+        session.ConnectionId = ARGV[1]
+        session.LastActivity = ARGV[2]
+        session.LastActivityGeorgiaTime = ARGV[3]
+        session.LastHeartbeat = ARGV[2]
+        session.LastHeartBeatGeorgianTime = ARGV[3]
+
+        redis.call(
+            'HSET',
+            KEYS[1],
+            'data',
+            cjson.encode(session)
+        )
+
+        return 1
+    ";
+
+            var result = await db.ScriptEvaluateAsync(
+                script,
+                new RedisKey[]
+                {
+            $"session:{sessionId}"
+                },
+                new RedisValue[]
+                {
+            connectionId,
+            utcNow.ToString("O"),
+            georgianTime
+                }
+            );
+
+            return (long)result == 1;
+        }
+        public async Task<bool> UpdateHeartbeatAsync(
+    string sessionId,
+    string connectionId)
+        {
+            var db = _redis.GetDatabase();
+
+            const string script = @"
+        local json = redis.call('HGET', KEYS[1], 'data')
+
+        if not json then
+            return 0
+        end
+
+        local session = cjson.decode(json)
+
+        if session.IsActive ~= true then
+            return 0
+        end
+
+        if session.ConnectionId ~= ARGV[1] then
+            return 0
+        end
+
+        session.LastHeartbeat = ARGV[2]
+
+       redis.call(
+    'HSET',
+    KEYS[1],
+    'data',
+    cjson.encode(session)
+)
+
+        return 1
+    ";
+
+            var result = await db.ScriptEvaluateAsync(
+                script,
+                new RedisKey[]
+                {
+            $"session:{sessionId}"
+                },
+                new RedisValue[]
+                {
+            connectionId,
+            DateTime.UtcNow.ToString("O")
+                }
+            );
+
+            return (long)result == 1;
+        }
     }
+
 
 }
 
