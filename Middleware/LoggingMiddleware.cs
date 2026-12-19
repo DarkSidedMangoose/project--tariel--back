@@ -23,13 +23,24 @@ namespace ASP.MongoDb.API.Middleware
         {
             var sessionToken = context.Request.Cookies["session-token"];
             var userId = "anonymous";
-            if (sessionToken != null)
-            {
-            var hashedToken = TokenHelper.HashedThings(sessionToken);
 
-             userId = await _redisExample.GetUserIdBySessionToken(hashedToken);
-                
+            if (!string.IsNullOrEmpty(sessionToken))
+            {
+                var hashedToken =
+                    TokenHelper.HashedThings(sessionToken);
+
+                var session =
+                    await _redisExample
+                        .GetSessionByToken(hashedToken);
+
+                if (session != null &&
+                    session.IsActive)
+                {
+                    userId = session.UserId;
+                }
             }
+           
+           
 
 
             var ip = context.Connection.RemoteIpAddress?.ToString();

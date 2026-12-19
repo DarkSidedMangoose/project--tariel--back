@@ -10,7 +10,11 @@ namespace ASP.MongoDb.API.Entities
         [BsonId]
         [BsonRepresentation(BsonType.ObjectId)]
         public string? id { get; set; }
-
+        public bool? isFavorite { get; set; }
+        public DateTime? whenAdded { get; set; }
+        public DateTime? whenIsFavorited { get; set; }
+        public string? description { get; set; }
+        public string? category { get; set; }
         public string? templateName { get; set; }
         public List<templateStructure>? templateState { get; set; }
     }
@@ -18,7 +22,7 @@ namespace ASP.MongoDb.API.Entities
     public class templateStructure
     {
         public string? name { get; set; }
-        public bool? remove { get; set; }
+        public bool? remove { get; set; } // remove in future its extra
         public List<templateStructureChildren>? children { get; set; }
     }
 
@@ -28,7 +32,6 @@ namespace ASP.MongoDb.API.Entities
         public string? justify { get; set; }
         public List<templateStructureChildrenTextArea>? textArea { get; set; }
         public int? index { get; set; }
-        public List<List<templateStructureChildrenChildItem>>? children { get; set; }
     }
 
     public class templateStructureChildrenTextArea
@@ -64,7 +67,6 @@ namespace ASP.MongoDb.API.Entities
         public templateStructureChildrenTextAreaClassNameFontStyle? fontStyle { get; set; }
         public string? fontFamily { get; set; }
         public string? fontElement { get; set; }
-        public string? justify { get; set; }
         public string? fontColor { get; set; }
     }
 
@@ -75,13 +77,7 @@ namespace ASP.MongoDb.API.Entities
         public bool underline { get; set; }
     }
 
-    public class templateStructureChildrenChildItem
-    {
-        public string? name { get; set; }
-        public string? type { get; set; }
-        public List<string>? option { get; set; }
-        public templateChildValue? value { get; set; }
-    }
+   
 
     public class templateChildValue
     {

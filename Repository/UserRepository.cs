@@ -7,6 +7,7 @@ namespace ASP.MongoDb.API.Repository
 {
     public interface IUserRepository : IRepository<Users>
     {
+        Task<Users?> GetByUsername(string Username);
 
     }
 
@@ -16,6 +17,15 @@ namespace ASP.MongoDb.API.Repository
         public UserRepository(MongoClient client, IOptions<MongoDbSettings> settings)
        : base(client, settings)
         {
+        }
+        public async Task<Users?> GetByUsername(string Username)
+        {
+            var filter = Builders<Users>.Filter
+                .Eq(x => x.username, Username);
+
+            return await _collection
+                .Find(filter)
+                .FirstOrDefaultAsync();
         }
     }
 
