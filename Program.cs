@@ -72,6 +72,10 @@ builder.Services.AddSingleton<IConnectionMultiplexer>(sp =>
     return ConnectionMultiplexer.Connect(connectionString);
 });
 
+builder.Services.AddScoped<IDatabase>(sp =>
+    sp.GetRequiredService<IConnectionMultiplexer>().GetDatabase()
+);
+
 // ==================== MongoDB ====================
 builder.Services.Configure<MongoDbSettings>(builder.Configuration.GetSection("MongoDbSettings"));
 
@@ -106,7 +110,9 @@ builder.Services.AddSingleton<RedisExample>(provider =>
 {
     var cache = provider.GetRequiredService<IDistributedCache>();
     var redis = provider.GetRequiredService<IConnectionMultiplexer>();
-    return new RedisExample(cache,redis);
+    var database = redis.GetDatabase();
+
+    return new RedisExample(cache,redis,database);
 });
 
 builder.Services.AddHostedService<HeartbeatService>();

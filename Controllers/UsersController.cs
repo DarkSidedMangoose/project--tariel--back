@@ -535,7 +535,7 @@ namespace ASP.MongoDb.API.Controllers
                                                  u.fullname.Contains(filterData.searchData, StringComparison.OrdinalIgnoreCase));
             }
 
-            var result = filteredUsers.Select(u => new { u.id, u.fullname, u.position, u.level, u.status });
+            var result = filteredUsers.Select(u => new { u.id, u.fullname, u.position, u.phone, u.level, u.status });
 
             await _logger.WriteLogAsync("SUCCESS", $" წარმატებით დაბრუნდა {result.Count()} ჩანაწერი", "getFilteredUsers");
             return Ok(result);
