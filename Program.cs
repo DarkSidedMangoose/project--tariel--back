@@ -2,6 +2,7 @@ using ASP.MongoDb.API.Middleware;
 using ASP.MongoDb.API.Repository;
 using ASP.MongoDb.API.Security.Permissions;
 using ASP.MongoDb.API.Services;
+using ASP.MongoDb.API.Services.TasksServices;
 using ASP.MongoDb.API.Settings;
 using ASP.MongoDb.API.SignalIR;
 using Microsoft.AspNetCore.Http.Features;
@@ -9,8 +10,8 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
-using System.Threading.RateLimiting;
 using StackExchange.Redis;
+using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -116,6 +117,7 @@ builder.Services.AddSingleton<RedisExample>(provider =>
 });
 
 builder.Services.AddHostedService<HeartbeatService>();
+builder.Services.AddScoped<TaskTransactionsService>();
 
 // ==================== Controllers & Other ====================
 builder.Services.AddControllers();

@@ -23,4 +23,11 @@ namespace ASP.MongoDb.API.Entities
         public Int32? lose { get; set; }
     }
 
+    public class UpdateMapStatisticsOnRecoverAsyncDto { 
+    
+        public string region { get; set; }
+        public bool isLoose { get; set; }
+    }
+
+
 }

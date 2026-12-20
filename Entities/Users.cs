@@ -4,6 +4,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace ASP.MongoDb.API.Entities
 {
+
     public class Users
     {
         [BsonId]
@@ -56,4 +57,14 @@ namespace ASP.MongoDb.API.Entities
         public IFormFile? file { get; set; }
         public string? status { get; set; }
     }
+    public class UpdateUserWhenRecoverTaskAsyncDto
+    {
+        public string id { get; set; }
+        public bool isLoosed { get; set; }
+        public string rating { get; set; }
+
+        public int amountOfFinishedTasks { get; set; }
+        public int amountOfOnGoingTasks { get; set; }
+    }
+
 }

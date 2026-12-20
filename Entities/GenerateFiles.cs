@@ -10,7 +10,7 @@ namespace ASP.MongoDb.API.Entities
         [BsonId]
         [BsonRepresentation(BsonType.ObjectId)]
         public string? id { get; set; }
-        public bool? isFavorite { get; set; }
+        public bool isFavorite { get; set; }
         public DateTime? whenAdded { get; set; }
         public DateTime? whenIsFavorited { get; set; }
         public string? description { get; set; }
@@ -155,6 +155,16 @@ namespace ASP.MongoDb.API.Entities
             public int ChoosedAnswer { get; set; }
             public string ConnectedUuid { get; set; }
             public List<QuestionInner> QuestionInner { get; set; } = new List<QuestionInner>();
+        }
+
+
+        public class TemplateListDto
+        {
+            public string templateName { get; set; }
+            public string templateId { get; set; }
+            public string category { get; set; }
+            public string description { get; set; }
+            public bool isFavorite { get; set; }
         }
     }
 }

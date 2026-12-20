@@ -2,6 +2,7 @@
 using ASP.MongoDb.API.Models;
 using ASP.MongoDb.API.Repository;
 using ASP.MongoDb.API.Services;
+using ASP.MongoDb.API.Services.TasksServices;
 using ASP.MongoDb.API.SignalIR;
 using DocumentFormat.OpenXml.Office2016.Excel;
 using Microsoft.AspNetCore.Mvc;
@@ -26,14 +27,17 @@ namespace ASP.MongoDb.API.Controllers
         private readonly IHubContext<NotificationHub> _hubContext;
         private readonly IUserRepository _userRepository;
         private readonly ITasksRepository _tasksRepository;
+        private readonly TaskTransactionsService _taskCreationService;
         private readonly RedisExample _redisExample;
         private readonly IFileService _fileService;
         private readonly FileLogger _logger;
         private readonly IGeorgianMapRepository _georgianMapRepository;
 
+
        
         public TasksController(
             ITasksRepository tasksRepository,
+            TaskTransactionsService taskCreationService,
             IUserRepository userRepository,
             IHubContext<NotificationHub> hubContext,
             RedisExample redisExample,
@@ -43,6 +47,7 @@ namespace ASP.MongoDb.API.Controllers
             )
         {
             _hubContext = hubContext ?? throw new ArgumentNullException(nameof(hubContext));
+            _taskCreationService = taskCreationService ?? throw new ArgumentNullException(nameof(taskCreationService));
             _userRepository = userRepository ?? throw new ArgumentNullException(nameof(userRepository));
             _tasksRepository = tasksRepository ?? throw new ArgumentNullException(nameof(tasksRepository));
             _redisExample = redisExample ?? throw new ArgumentNullException(nameof(redisExample));
@@ -158,8 +163,7 @@ namespace ASP.MongoDb.API.Controllers
                 var tasks = await _tasksRepository.GetPagedTasksAsync(
                 combinedFilter,
                 filteredData.skip,
-                filteredData.take,
-                $"level{user.level}"
+                filteredData.take
             );
 
                 var results = tasks.Select(t => new
@@ -593,7 +597,14 @@ namespace ASP.MongoDb.API.Controllers
                      await _logger.WriteLogAsync("ERROR", $"ახალი დავალების დამატების დროს მიღებული SecondArgument.id არის null", "addNewTask");
                     return BadRequest("ახალი დავალების დამატების დროს მიღებული SecondArgument.id  არის null");
                 } 
-                var user = await _userRepository.GetByIdAsync(request.SecondArgument.id);
+               
+                var user = await GetValidUserAsync();
+
+                if (user == null)
+                {
+                    return Unauthorized("მომხმარებლის იდენტიფიკაცია ვერ მოხერხდა");
+                }
+
                 var receiverUser = await _userRepository.GetByIdAsync(request.thirdArgument);
 
                 if (user == null)
@@ -614,7 +625,6 @@ namespace ASP.MongoDb.API.Controllers
                     return BadRequest("არა ავტორიზირებული ქმედება, მომხმარებელმა რომელიც არ არის ადმინი სცადა სხვა მომხმარებლისთვის საქმის დამატება");
                 }
 
-                receiverUser.amountOfOnGoingTasks += 1;
                 if(receiverUser.id == null) {
                     await _logger.WriteLogAsync("ERROR", $"დავალების მიმღების id არის null", "addNewTask");
 
@@ -627,7 +637,7 @@ namespace ASP.MongoDb.API.Controllers
 
                     return BadRequest("მიღებული პარამეტრები, კერძოდ Task.addNew არის null");
                 }
-                await _userRepository.UpdateAsync(receiverUser.id, receiverUser);
+               
 
                 Console.WriteLine($"{task.addNew.region}");
                 var wholeData = new Tasks
@@ -660,41 +670,17 @@ namespace ASP.MongoDb.API.Controllers
                 };
 
 
-                await _tasksRepository.CreateAsync(wholeData!);
 
-                var GeorgianMapState = await _georgianMapRepository.GetAllAsync();
-                var first = GeorgianMapState.FirstOrDefault();
-                if(first != null && first.id != null)
+                if (string.IsNullOrWhiteSpace(wholeData.region))
                 {
-
-                first.amountOfOnGoingAll += 1;
-                    await _logger.WriteLogAsync("SUCCESS", $"სულ მიმდინარე საქმეები განახლდა და გახდა {first.amountOfOnGoingAll}", "addNewTask");
-
-                    if (request.FirstArgument.addNew != null)
-                    {
-                        var regionInfo = first.datasOfRegions?.FirstOrDefault(r => r.region == request.FirstArgument.addNew.region);
-
-                        if (regionInfo != null)
-                        {
-
-                            regionInfo.onGoingTasks += 1;
-                            await _logger.WriteLogAsync("SUCCESS", $"{regionInfo.region}-ს რეგიონში მიმდინარე საქმეები გაიზარდა ერთით და გახდა {regionInfo.onGoingTasks}", "addNewTask");
-                        }else
-                        {
-                            await _logger.WriteLogAsync("ERROR", $"regionInfo არის null, ამიტომ ვერ გაიზარდა მიმდინარე რეგიონის მიმდინარე საქმეები", "addNewTask");
-
-                        }
-                    } else
-                    {
-                            await _logger.WriteLogAsync("ERROR", $"request.FirstArgument.addNew არის null, შესაბამისად ვერ მივიღეთ რეგიონი რათა ამ რეგიონის მიმდინარე საქმეები გაზრდილიყო", "addNewTask");
-
-                    }
-                await _georgianMapRepository.UpdateAsync(first.id, first);
-                }else
-                {
-                    await _logger.WriteLogAsync("ERROR", $"first != null ან first.id != null გამოასწორე", "addNewTask");
-
+                    return BadRequest("საქმის რეგიონი აუცილებელია");
                 }
+
+                await _taskCreationService.CreateTaskWithTransactionAsync(
+                    wholeData,
+                    receiverUser.id,
+                    wholeData.region
+                );
 
 
 
@@ -710,25 +696,59 @@ namespace ASP.MongoDb.API.Controllers
         }
 
         [HttpGet("getDataLogs")]
-        public async Task<IActionResult> GetDataLogs([FromQuery] string id)
+        public async Task<IActionResult> GetDataLogs(
+    [FromQuery] string id)
         {
-            await _logger.WriteLogAsync("INFO", $"მოთხოვნა დაიწყო", "getDataLogs");
+            await _logger.WriteLogAsync(
+                "INFO",
+                "მოთხოვნა დაიწყო",
+                "getDataLogs"
+            );
 
             if (string.IsNullOrEmpty(id))
             {
-                await _logger.WriteLogAsync("ERROR", $"დავალების ლოგების წამოღების დროს მიღებული id არის null ან ცარიელი", "getDataLogs");
+                await _logger.WriteLogAsync(
+                    "ERROR",
+                    "მიღებული id არის null ან ცარიელი",
+                    "getDataLogs"
+                );
+
                 return BadRequest("id არ არის ვალიდური");
             }
 
-            var task = await _tasksRepository.GetByIdAsync(id);
-            if (task == null)
+            try
             {
-                await _logger.WriteLogAsync("ERROR", $"დავალების ლოგების წამოღების დროს ვერ მოიძებნა Task ID: {id}", "getDataLogs");
-                return BadRequest("საქმე დავალების ლოგების წამოღების დროს ვერ მოიძებნა ");
-            }
+                var result = await _tasksRepository.GetTaskLogsAsync(id);
 
-            await _logger.WriteLogAsync("SUCCESS", $"Task {id}-ის dataLogs წარმატებით დაბრუნდა", "getDataLogs");
-            return Ok(task.dataLogs);
+                if (!result.Found)
+                {
+                    await _logger.WriteLogAsync(
+                        "ERROR",
+                        $"Task ვერ მოიძებნა ID: {id}",
+                        "getDataLogs"
+                    );
+
+                    return NotFound("საქმე ვერ მოიძებნა");
+                }
+
+                await _logger.WriteLogAsync(
+                    "SUCCESS",
+                    $"Task {id}-ის dataLogs წარმატებით დაბრუნდა",
+                    "getDataLogs"
+                );
+
+                return Ok(result.Data);
+            }
+            catch (Exception ex)
+            {
+                await _logger.WriteLogAsync(
+                    "ERROR",
+                    $"Exception: {ex.Message}",
+                    "getDataLogs"
+                );
+
+                return StatusCode(500, "სერვერის პრობლემა");
+            }
         }
 
 
@@ -985,30 +1005,64 @@ namespace ASP.MongoDb.API.Controllers
 
 
         [HttpGet("getTaskDocuments")]
-        public async Task<IActionResult> GetTaskDocuments([FromQuery] string id)
+        public async Task<IActionResult> GetTaskDocuments(
+     [FromQuery] string id)
         {
-            await _logger.WriteLogAsync("INFO", $"მოთხოვნა დაიწყო", "getTaskDocuments");
+            await _logger.WriteLogAsync(
+                "INFO",
+                "მოთხოვნა დაიწყო",
+                "getTaskDocuments"
+            );
 
             if (string.IsNullOrEmpty(id))
             {
-                await _logger.WriteLogAsync("ERROR", $"დოკუმენტების წამოღების დროს მიღებული id არის null ან ცარიელი", "getTaskDocuments");
-                return BadRequest("დოკუმენტების წამოღების დროს მიღებული id არის null ან ცარიელი");
+                await _logger.WriteLogAsync(
+                    "ERROR",
+                    "მიღებული id არის null ან ცარიელი",
+                    "getTaskDocuments"
+                );
+
+                return BadRequest("id არ არის ვალიდური");
             }
 
-            var task = await _tasksRepository.GetByIdAsync(id);
-            if (task == null)
+            try
             {
-                await _logger.WriteLogAsync("ERROR", $"დოკუმენტების წამოღების დროს ვერ მოიძებნა Task ID: {id}", "getTaskDocuments");
-                return BadRequest($"დოკუმენტების წამოღების დროს ვერ მოიძებნა Task ID");
+                var result =
+                    await _tasksRepository.GetTaskAttachmentsAsync(id);
+
+                if (!result.Found)
+                {
+                    await _logger.WriteLogAsync(
+                        "ERROR",
+                        $"Task ვერ მოიძებნა ID: {id}",
+                        "getTaskDocuments"
+                    );
+
+                    return NotFound("საქმე ვერ მოიძებნა");
+                }
+
+                await _logger.WriteLogAsync(
+                    "SUCCESS",
+                    $"Task {id}-ის attachments წარმატებით დაბრუნდა",
+                    "getTaskDocuments"
+                );
+
+                return Ok(new
+                {
+                    message = "დოკუმენტები და ფოტო/ვიდეო მასალა ჩაიტვირთა წარმატებით",
+                    attachments = result.Data
+                });
             }
-
-            await _logger.WriteLogAsync("SUCCESS", $"Task {id}-ის attachments წარმატებით წამოიღეს", "getTaskDocuments");
-
-            return Ok(new
+            catch (Exception ex)
             {
-                message = "დოკუმენტები და ფოტო/ვიდეო მასალა ჩაიტვირთა წარმატებით",
-                attachments = task.taskAttachedData ?? new List<TaskAttachedData>()
-            });
+                await _logger.WriteLogAsync(
+                    "ERROR",
+                    $"Exception: {ex.Message}",
+                    "getTaskDocuments"
+                );
+
+                return StatusCode(500, "სერვერის პრობლემა");
+            }
         }
 
 
@@ -1037,7 +1091,7 @@ namespace ASP.MongoDb.API.Controllers
 
             try
             {
-                var tasks = await _tasksRepository.GetPagedTasksAsync(combinedFilter, skip, take, $"level{user.level}");
+                var tasks = await _tasksRepository.GetPagedTasksAsync(combinedFilter, skip, take);
 
                 if (tasks == null || !tasks.Any())
                 {
