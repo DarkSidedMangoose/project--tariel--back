@@ -3,15 +3,18 @@ using ASP.MongoDb.API.Entities;
 using ASP.MongoDb.API.Repository;
 using ASP.MongoDb.API.Services;
 using ASP.MongoDb.API.SignalIR;
+using DocumentFormat.OpenXml.InkML;
 using Google.Protobuf;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Caching.Distributed;
 using MongoDB.Driver.Core.Connections;
+using StackExchange.Redis;
 using System.Net;
 using System.Net.Mail;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using static ASP.MongoDb.API.Controllers.TasksController;
 
 namespace ASP.MongoDb.API.Controllers
@@ -26,9 +29,11 @@ namespace ASP.MongoDb.API.Controllers
         private readonly FileLogger _logger;
         private readonly IHubContext<NotificationHub> _hubContext;
         private readonly ISessionRepository _sessionRepository;
+        private readonly RedisExample _redisExample;
 
 
-        public AuthController(IUserRepository userRepository, IConfiguration configuration, IDistributedCache cache, IConfiguration configurationLogger, IHubContext<NotificationHub>  hubContext, ISessionRepository sessionRepository)
+
+        public AuthController(IUserRepository userRepository, IConfiguration configuration, IDistributedCache cache, IConfiguration configurationLogger, IHubContext<NotificationHub> hubContext, ISessionRepository sessionRepository, RedisExample redisExample)
         {
             _userRepository = userRepository ?? throw new ArgumentNullException(nameof(userRepository));
             _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
@@ -36,9 +41,10 @@ namespace ASP.MongoDb.API.Controllers
             _logger = new FileLogger(configurationLogger, "AuthApi");
             _hubContext = hubContext;
             _sessionRepository = sessionRepository;
+            _redisExample = redisExample;
         }
         [HttpPost("eraseSessionToken")]
-        public async Task<IActionResult> EraseSessionToken([FromServices] IDistributedCache cache)
+        public async Task<IActionResult> EraseSessionToken()
         {
             await _logger.WriteLogAsync("INFO", " მოთხოვნა დაიწყო", "eraseSessionToken");
 
@@ -49,15 +55,24 @@ namespace ASP.MongoDb.API.Controllers
                 return Unauthorized("სესიის ტოკენი ვერ მოიძებნა cookie-დან");
             }
 
+            
             var hashedToken = TokenHelper.HashedThings(sessionToken);
-            var userId = await cache.GetStringAsync($"session:{hashedToken}");
+            var session = await _redisExample.GetSessionByToken(hashedToken);
+
+            if (session == null)
+            {
+                await _logger.WriteLogAsync("ERROR", " Redis-ში ვერ მოიძებნა UserId sessionToken-ით", "eraseSessionToken");
+                return Unauthorized("სესიის ტოკენი ვერ მოიძებნა რედისში");
+            }
+
+            var userId = session.UserId;
             if (string.IsNullOrEmpty(userId))
             {
                 await _logger.WriteLogAsync("ERROR", " Redis-ში ვერ მოიძებნა UserId sessionToken-ით", "eraseSessionToken");
                 return Unauthorized("სესიის ტოკენი ვერ მოიძებნა რედისში");
             }
 
-            await cache.RemoveAsync($"session:{hashedToken}");
+            await _cache.RemoveAsync($"session:{hashedToken}");
 
             HttpContext.Response.Cookies.Append("session-token", "", new CookieOptions
             {
@@ -77,6 +92,7 @@ namespace ASP.MongoDb.API.Controllers
         {
             public string userId { get; set; }
             public string sessionId { get; set; }
+            public string connectionId { get; set; }
         }
 
         [HttpPost("outUnauthorizedSession")]
@@ -90,7 +106,7 @@ namespace ASP.MongoDb.API.Controllers
                     return BadRequest("ვერ მოხერხდა userId-ს მიღება");
                 }else if(info.sessionId == null)
                 {
-                    return BadRequest("მომხმარებლის სესიის აიდი ვერ მივიღეთ");
+                    return BadRequest("მომხმარებლის სესიის id პრობლემა");
                 }
             var user = await _userRepository.GetByIdAsync(info.userId);
                 if(user == null)
@@ -98,38 +114,47 @@ namespace ASP.MongoDb.API.Controllers
                     return BadRequest("მომხმარებლის ინფორმაციის წამოღება ბაზიდან ვერ მოხერხდა");
                 }
             user.status = "არა აქტიური";
+                user.isAdminBloked = true;
 
                 await _userRepository.UpdateAsync(user.id, user);
-            await _hubContext.Clients.Client(info.sessionId).SendAsync("forceLogout");
 
-                var georgianTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
-                var georgianNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, georgianTimeZone);
-                var todayGeorgianDate = georgianNow.Date;
 
-                var allSession = await _sessionRepository.GetAllAsync();
-                var todaySession = allSession?.LastOrDefault(s =>
-                    TimeZoneInfo.ConvertTimeFromUtc(s.day, georgianTimeZone).Date == todayGeorgianDate);
+                var session = await _redisExample.GetSessionByToken(info.sessionId);
 
-                if (todaySession != null)
+                if (session != null)
                 {
-                    var userSession = todaySession.CurrentDaySessions
-                        .FirstOrDefault(s => s.connectionId == info.sessionId);
+            await _hubContext.Clients.Client(info.connectionId).SendAsync("forceLogout");
 
-                    if (userSession != null)
+                    Console.WriteLine(session.ConnectionId);
+                    var mongoSession = await _sessionRepository.GetBySessionIdAsync(session.SessionId);
+                    if (mongoSession != null)
                     {
-                        userSession.status = false;
-                        userSession.whenDisconnected = georgianNow.ToString("HH:mm:ss");
+                        // Georgian time
+                        var georgianTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
+                        var utcNow = DateTime.UtcNow;
+                        var georgianNow = TimeZoneInfo.ConvertTimeFromUtc(utcNow, georgianTimeZone);
+                        var georgianToday = georgianNow.Date;
 
-                        Console.WriteLine($"Updating MongoDB for connection {info.sessionId}");
+                        var dayKey = georgianNow.ToString("yyyy-MM-dd");
 
-                        NotificationHub.RemoveConnection(info.sessionId);
 
-                        await _sessionRepository.UpdateAsync(todaySession.id, todaySession);
 
-                        // ❗ აქაც ვაგზავნით Admin ჯგუფში
-                        await _hubContext.Clients.Group("Admins").SendAsync("UsersUpdate");
+                        var time = georgianNow.ToString("HH:mm:ss");
+                        mongoSession.LastActivity = utcNow;
+                        mongoSession.LastActivityGeorgiaTime = time;
+                        mongoSession.IsActive = false;
+
+                        await _sessionRepository.UpdateAsync(mongoSession.id, mongoSession);
                     }
+                //await _redisExample.RemoveSessionAsync(session.SessionId);
                 }
+
+                //გასასწორებელი
+
+
+                // აქაც ვაგზავნით Admin ჯგუფში
+                await _hubContext.Clients.Group("Admins").SendAsync("UsersUpdate");
+                    
             }
             return Ok("yes");
         }
@@ -145,9 +170,39 @@ namespace ASP.MongoDb.API.Controllers
                 return Unauthorized("Id-იყო null");
             }
 
+            
+
             var sessionToken = HttpContext.Request.Cookies["session-token"];
             var hashedToken = TokenHelper.HashedThings(sessionToken);
-            await _cache.RemoveAsync($"session:{hashedToken}");
+
+            var session = await _redisExample.GetSessionByToken(hashedToken);
+
+            if(session != null)
+            {
+
+            var mongoSession = await _sessionRepository.GetBySessionIdAsync(session.SessionId);
+            if(mongoSession != null)
+                {
+                    Console.WriteLine("happend");
+                    // Georgian time
+                    var georgianTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
+                    var utcNow = DateTime.UtcNow;
+                    var georgianNow = TimeZoneInfo.ConvertTimeFromUtc(utcNow, georgianTimeZone);
+                    var georgianToday = georgianNow.Date;
+
+                    var dayKey = georgianNow.ToString("yyyy-MM-dd");
+
+
+
+                    var time = georgianNow.ToString("HH:mm:ss");
+                    mongoSession.LastActivity = utcNow;
+                    mongoSession.LastActivityGeorgiaTime = time;
+                    mongoSession.IsActive = false;
+
+                    await _sessionRepository.UpdateAsync(mongoSession.id, mongoSession);
+                }
+            }
+            await _redisExample.RemoveSessionAsync(hashedToken);
 
             HttpContext.Session.Remove("session-token");
 
@@ -177,33 +232,96 @@ namespace ASP.MongoDb.API.Controllers
             }
 
             var hashedToken = TokenHelper.HashedThings(sessionToken);
-            var userId = await cache.GetStringAsync($"session:{hashedToken}");
-            if (string.IsNullOrEmpty(userId))
+            var session =
+           await _redisExample.GetSessionByToken(hashedToken);
+
+            if (session == null)
             {
-                await _logger.WriteLogAsync("ERROR", " Redis-ში ვერ მოიძებნა UserId sessionToken-ით", "updateSessionToken");
-                return Unauthorized("Redis-ში სესიის ტოკენი ვერ მოიძებნა.");
+                await _logger.WriteLogAsync(
+                    "ERROR",
+                    "სესია ვერ მოიძებნა Redis-ში",
+                    "updateSessionToken");
+
+                return Unauthorized(
+                    "სესია ვერ მოიძებნა Redis-ში.");
             }
 
-            await cache.RemoveAsync($"session:{hashedToken}");
+            await _cache.RemoveAsync($"session:{hashedToken}");
+
+            // Georgian time
+            var georgianTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
+            var utcNow = DateTime.UtcNow;
+            var georgianNow = TimeZoneInfo.ConvertTimeFromUtc(utcNow, georgianTimeZone);
+            var georgianToday = georgianNow.Date;
+
+            var dayKey = georgianNow.ToString("yyyy-MM-dd");
+
+
+
+            var time = georgianNow.ToString("HH:mm:ss");
+
 
             var newToken = GenerateSecureToken();
+            var newTokenHashed =
+                TokenHelper.HashedThings(newToken);
+
+            var mongoSession = await _sessionRepository.GetBySessionIdAsync(session.SessionId);
+            if(mongoSession != null)
+            {
+            mongoSession.LastHeartbeat = utcNow;
+            mongoSession.LastHeartBeatGeorgianTime = time;
+
+
+            mongoSession.LastActivity = utcNow;
+            mongoSession.LastActivityGeorgiaTime = time;
+            mongoSession.SessionId = newTokenHashed;
+
+                await _sessionRepository.UpdateAsync(mongoSession.id, mongoSession);
+
+            } else
+            {
+                return BadRequest(
+                   "სესია ვერ მოიძებებნა ბაზაში");
+
+            }
+
             var expiration = TimeSpan.FromMinutes(30);
-            var newTokenHashed = TokenHelper.HashedThings(newToken);
 
-            await cache.SetStringAsync($"session:{newTokenHashed}", userId, new DistributedCacheEntryOptions
-            {
-                AbsoluteExpirationRelativeToNow = expiration
-            });
+            session.LastHeartbeat = utcNow;
+            session.LastHeartBeatGeorgianTime = time;
+          
 
-            HttpContext.Response.Cookies.Append("session-token", newToken, new CookieOptions
-            {
-                HttpOnly = true,
-                Secure = true,
-                SameSite = SameSiteMode.Strict,
-                Expires = DateTime.UtcNow.Add(expiration)
-            });
+            session.LastActivity = utcNow;
+            session.LastActivityGeorgiaTime = time;
+            session.SessionId = newTokenHashed;
 
-            await _logger.WriteLogAsync("SUCCESS", $" წარმატებით განახლდა UserId: {userId}", "updateSessionToken");
+            var sessionJson =
+                JsonSerializer.Serialize(session);
+
+            await _cache.SetStringAsync(
+                $"session:{newTokenHashed}",
+                sessionJson,
+                new DistributedCacheEntryOptions
+                {
+                    AbsoluteExpirationRelativeToNow =
+                        expiration
+                });
+
+            Response.Cookies.Append(
+                "session-token",
+                newToken,
+                new CookieOptions
+                {
+                    HttpOnly = true,
+                    Secure = true,
+                    SameSite = SameSiteMode.Strict,
+                    Expires = DateTime.UtcNow.Add(expiration)
+                });
+
+            await _logger.WriteLogAsync(
+                "SUCCESS",
+                $"სესია წარმატებით განახლდა UserId: {session.UserId}",
+                "updateSessionToken");
             return Ok(new { message = "სესიის ტოკენი წარმატებით განახლდა" });
         }
 
@@ -233,21 +351,30 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
         return Unauthorized("მომხმარებელი დაბლოკილია 15 წუთით.");
     }
 
-    var users = await _userRepository.GetAllAsync();
-    var user = users.FirstOrDefault(u => u.username == loginRequest.Username);
+    
+    var user = await _userRepository.GetByUsername(loginRequest.Username);
 
-    if (user == null )
-    {
-        await _logger.WriteLogAsync("ERROR", $" მომხმარებლის სახელი არასწორია Username: {loginRequest.Username}", "login");
+            if (user == null )
+            {
+                await _logger.WriteLogAsync("ERROR", $" მომხმარებლის სახელი არასწორია Username: {loginRequest.Username}", "login");
         
 
-        return Unauthorized("შეყვანილი მომხმარებლის სახელი არასწორია");
-    }
-    if (user.status == "არა აქტიური")
-            {
-                return Unauthorized("მომხმარებელი დაბლოკილია მიმართეთ ადმინს");
+                return Unauthorized("შეყვანილი მომხმარებლის სახელი არასწორია");
             }
-                if (!BCrypt.Net.BCrypt.Verify(loginRequest.Password, user?.passwordHash ?? ""))
+            if (user.status == "არა აქტიური")
+            {
+                if(user.isAdminBloked == true)
+                {
+                    await _logger.WriteLogAsync("ERROR", $" მომხმარებელი დაბლოკილია Username: {loginRequest.Username}", "login");
+                    return Unauthorized("მომხმარებელი დაბლოკილია მიმართეთ ადმინს");
+                }
+                else
+                {
+                    user.status = "აქტიური";
+                    await _userRepository.UpdateAsync(user.id, user);  
+                }
+            }
+            if (!BCrypt.Net.BCrypt.Verify(loginRequest.Password, user?.passwordHash ?? ""))
             {
                 var key = $"login:attemplts:{loginRequest.Username}";
                 var data = await _cache.GetStringAsync(key);
@@ -273,14 +400,14 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
                 }
             }
             if (user.id != null && user.email != null)
-    {
-        await CreateMfaCodeAndSetInRedis(user.id, user.email);
-    }
-    else
-    {
-        await _logger.WriteLogAsync("ERROR", " მონაცემთა ბაზიდან ვერ მოხდა საჭირო ინფორმაციის მიღება", "login");
-        return BadRequest("მონაცემთა ბაზიდან ვერ მოხდა საჭირო ინფორმაციების მიღება");
-    }
+            {
+                await CreateMfaCodeAndSetInRedis(user.email, HttpContext);
+            }
+            else
+            {
+                await _logger.WriteLogAsync("ERROR", " მონაცემთა ბაზიდან ვერ მოხდა საჭირო ინფორმაციის მიღება", "login");
+                return BadRequest("მონაცემთა ბაზიდან ვერ მოხდა საჭირო ინფორმაციების მიღება");
+            }
 
     await _logger.WriteLogAsync("SUCCESS", $" წარმატებით შესრულდა Username: {loginRequest.Username}, MFA კოდი გაიგზავნა", "login");
     return Ok(new { message = "MFA კოდი გაიგზავნა mail-ზე", userId = user.id, userEmail = user.email });
@@ -299,30 +426,94 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
         }
 
         [HttpPost("reset-mfa")]
-        public async Task<IActionResult> ResetMfa([FromBody] ResetMfaRequest request)
+        public async Task<IActionResult> ResetMfa(
+      [FromBody] ResetMfaRequest request)
         {
-            await _logger.WriteLogAsync("INFO", " მოთხოვნა დაიწყო", "resetMfa");
+            await _logger.WriteLogAsync(
+                "INFO",
+                "მოთხოვნა დაიწყო",
+                "resetMfa"
+            );
 
-            if (request.UserId == null || request.Email == null)
+            if (string.IsNullOrWhiteSpace(request.UserId) ||
+                string.IsNullOrWhiteSpace(request.Email))
             {
-                await _logger.WriteLogAsync("ERROR", " მოთხოვნის დროს UserId ან Email არის null", "resetMfa");
-                return BadRequest("მომხმარებლის მიერ ვერ მოხდა ინფორმაციის სწორად მიღება");
+                await _logger.WriteLogAsync(
+                    "ERROR",
+                    "UserId ან Email არ არის მითითებული",
+                    "resetMfa"
+                );
+
+                return BadRequest("მომხმარებლის ინფორმაცია არასწორია");
             }
 
-            await _cache.RemoveAsync($"mfa:{request.UserId}");
-
-            if (request.UserId != null && request.Email != null)
+            // 1. Get old MFA Session ID from Cookie
+            if (Request.Cookies.TryGetValue(
+                "mfa-session", out var oldSessionId))
             {
-                await CreateMfaCodeAndSetInRedis(request.UserId, request.Email);
-            }
-            else
-            {
-                await _logger.WriteLogAsync("ERROR", " მონაცემთა ბაზიდან ვერ მოხდა საჭირო ინფორმაციის მიღება", "resetMfa");
-                return BadRequest("მონაცემთა ბაზიდან ვერ მოხდა საჭირო ინფორმაციების მიღება");
-            }
+                // 2. Hash old Session ID
+                var hashedOldSessionId = Convert.ToBase64String(
+                    SHA256.HashData(
+                        Encoding.UTF8.GetBytes(oldSessionId)
+                    )
+                );
 
-            await _logger.WriteLogAsync("SUCCESS", $" წარმატებით შესრულდა UserId: {request.UserId}", "resetMfa");
-            return Ok("კოდი თავიდან გაიგზავნა Mail-ზე");
+                // 1. Generate 6-digit OTP
+                var code = RandomNumberGenerator
+                    .GetInt32(100000, 1000000)
+                    .ToString();
+
+
+
+
+                // . Hash OTP using SHA256
+                var hashedOtp = Convert.ToBase64String(
+                    SHA256.HashData(
+                        Encoding.UTF8.GetBytes(code)
+                    )
+                );
+
+                var result = await _redisExample.TryResendMfaAsync(
+                     hashedOldSessionId,
+                     hashedOtp,
+                     5
+                 );
+
+                if (result == 0)
+                    return BadRequest( "გთხოვთ დაელოდოთ");
+
+                if (result == -1)
+                    return Unauthorized("MFA სესია ამოიწურა");
+
+                if (result != 1)
+                    return BadRequest( "შეცდომა მოხდა");
+
+                await SendMfaCodeAsync(request.Email, code);
+
+                Response.Cookies.Append("mfa-session", oldSessionId, new CookieOptions
+                {
+                    HttpOnly = true,
+                    Secure = true, // HTTPS-ზე
+                    SameSite = SameSiteMode.Strict,
+                    Expires = DateTimeOffset.UtcNow.AddMinutes(3),
+                    IsEssential = true
+                });
+            }else
+            {
+                return Unauthorized("session is missed");
+            }
+              
+
+            await _logger.WriteLogAsync(
+                "SUCCESS",
+                $"MFA კოდი თავიდან გაიგზავნა UserId: {request.UserId}",
+                "resetMfa"
+            );
+
+            return Ok(new
+            {
+                message = "კოდი თავიდან გაიგზავნა Mail-ზე"
+            });
         }
 
 
@@ -332,21 +523,120 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
         {
             await _logger.WriteLogAsync("INFO", $" მოთხოვნა დაიწყო", "verifyMfa");
 
-            var code = await _cache.GetStringAsync($"mfa:{request.UserId}");
+
+            // 1. Get MFA Session ID from HttpOnly Cookie
+            if (!Request.Cookies.TryGetValue(
+                "mfa-session", out var sessionId))
+            {
+                return Unauthorized("MFA სესია არ არსებობს ან ამოიწურა");
+            }
+
+            // 2. Hash Session ID using SHA256
+            var hashedSessionId = Convert.ToBase64String(
+                SHA256.HashData(
+                    Encoding.UTF8.GetBytes(sessionId)
+                )
+            );
+
+            // 3. Find MFA session in Redis
+            var redisKey = $"mfa:{hashedSessionId}";
+
+            // 3. Get OTP hash from Redis Hash
+            var storedOtpHash = await _redisExample.GetMfaOtpHashAsync(hashedSessionId);
+
+
+
+
+            if (storedOtpHash == null)
+            {
+
+                Console.WriteLine("its error again");
+                Response.Cookies.Delete("mfa-session");
+
+                return Unauthorized("MFA სესია ამოიწურა");
+            }
+
+
+
+
+
+            // 4. Hash entered OTP
             var inputHash = TokenHelper.HashedThings(request.Code);
 
-            if (code == null || code != inputHash)
+            // 5. Compare OTP
+            if (!CryptographicOperations.FixedTimeEquals(
+                Convert.FromBase64String(inputHash),
+                Convert.FromBase64String(storedOtpHash)))
             {
-                await _logger.WriteLogAsync("ERROR", $" კოდი არასწორია ან ამოიწურა UserId: {request.UserId}", "verifyMfa");
-                return Unauthorized("კოდი არასწორია, ან ამოიწურა მისი მოქმედების დრო");
+                // 6. Decrement attempts
+                var remainingAttempts =
+                    await _redisExample.DecrementMfaAttemptsAsync(hashedSessionId);
+
+                if (remainingAttempts <= 0)
+                {
+                    Response.Cookies.Delete("mfa-session");
+
+                    return Unauthorized("მცდელობების რაოდენობა ამოიწურა");
+                }
+
+                return BadRequest($"დარჩენილი მცდელობა {remainingAttempts}");
             }
+
+            // 7. OTP correct - Delete MFA Redis session
+            await _redisExample.RemoveMfaAsync(hashedSessionId);
+            await _redisExample.RemoveCooldownAsync(hashedSessionId);
+            
+
+            // 8. Delete MFA Cookie
+            Response.Cookies.Delete("mfa-session");
+
 
             var uniqueId = GenerateSecureToken();
             var expiration = TimeSpan.FromMinutes(30);
 
+            // Georgian time
+            var georgianTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
+            var utcNow = DateTime.UtcNow;
+            var georgianNow = TimeZoneInfo.ConvertTimeFromUtc(utcNow, georgianTimeZone);
+
+
+            var user = await _userRepository.GetByIdAsync(request.UserId);
+
+            var time = georgianNow.ToString("HH:mm:ss");
+
+            var clientInfo = GetClientInfo();
+            Console.WriteLine(clientInfo.Browser);
+
             var hashedToken = TokenHelper.HashedThings(uniqueId);
-            await _cache.SetStringAsync($"session:{hashedToken}", request.UserId,
+
+            if(user != null && user.id != null && user.fullname != null)
+            {
+            var session = new Session
+            {
+                SessionId = hashedToken,
+                UserId = user.id,
+                UserName = user.fullname,
+                ConnectionId = null,
+                CreatedAt = utcNow,
+                CreateAtGeorigaTime=time,
+                LastActivity = utcNow,
+                LastActivityGeorgiaTime=time,
+                LastHeartbeat = utcNow,
+                LastHeartBeatGeorgianTime=time,
+                browser = clientInfo.Browser,
+                device = clientInfo.Device,
+                ipAddress = clientInfo.IpAddress,
+                IsActive = true
+
+            };
+
+            var sessionJson = JsonSerializer.Serialize(session);
+
+            await _cache.SetStringAsync($"session:{hashedToken}", sessionJson,
                 new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = expiration });
+
+
+            var CurrentDaySession = await _sessionRepository.GetAllAsync();
 
             var cookieOptions = new CookieOptions
             {
@@ -356,10 +646,23 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
                 Expires = DateTime.UtcNow.Add(expiration)
             };
 
+           
+
             Response.Cookies.Append("session-token", uniqueId, cookieOptions);
+
+            
+
+          
+
 
             await _logger.WriteLogAsync("SUCCESS", $" წარმატებით შესრულდა UserId: {request.UserId}", "verifyMfa");
             return Ok(new { message = "მომხმარებელი წარმატებით დაუკავშირდა სისტემას" });
+            }else
+            {
+                return BadRequest("MFA პრობლემა");
+            }
+
+
         }
 
         private string GenerateSecureToken(int size = 32)
@@ -374,7 +677,7 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
         {
             using var smtp = new SmtpClient("smtp.gmail.com", 587)
             {
-                Credentials = new NetworkCredential("topuria2074@gmail.com", "chsy qeef wwtj dohp"),
+                Credentials = new NetworkCredential("topuria2074@gmail.com", "vpzy qrel zypz eahj"),
                 EnableSsl = true
             };
 
@@ -387,26 +690,117 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
             await smtp.SendMailAsync(mail);
         }
 
-        private async Task CreateMfaCodeAndSetInRedis(string userId, string userEmail)
+
+        private (string Browser, string Device, string IpAddress) GetClientInfo()
         {
-            var code = new Random().Next(100000, 999999).ToString();
-            // Hash OTP before storing
-            using var sha = SHA256.Create();
-            var hashedOtp = Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(code)));
+            var userAgent = Request.Headers["User-Agent"].ToString();
 
-            await _cache.SetStringAsync($"mfa:{userId}", hashedOtp,
-        new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(3) });
+            var browser = "Unknown";
+            var device = "Unknown";
 
-            // Send MFA code via Gmail
-            await SendMfaCodeAsync(userEmail, code);
+            if (userAgent.Contains("Edg/"))
+                browser = "Microsoft Edge";
+            else if (userAgent.Contains("Chrome/"))
+                browser = "Google Chrome";
+            else if (userAgent.Contains("Firefox/"))
+                browser = "Mozilla Firefox";
+            else if (userAgent.Contains("Safari/"))
+                browser = "Safari";
 
+            if (userAgent.Contains("Android"))
+                device = "Android";
+            else if (userAgent.Contains("iPhone"))
+                device = "iPhone";
+            else if (userAgent.Contains("iPad"))
+                device = "iPad";
+            else if (userAgent.Contains("Windows"))
+                device = "Windows PC";
+            else if (userAgent.Contains("Macintosh"))
+                device = "Mac";
+            else if (userAgent.Contains("Linux"))
+                device = "Linux";
+
+            var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString()
+                            ?? "Unknown";
+
+            return (browser, device, ipAddress);
+        }
+
+       private async Task CreateMfaCodeAndSetInRedis(
+    string userEmail,
+    HttpContext httpContext)
+{
+    // 1. Generate 6-digit OTP
+    var code = RandomNumberGenerator
+        .GetInt32(100000, 1000000)
+        .ToString();
+
+    // 2. Generate Session ID (32 random bytes)
+    var sessionId = Convert.ToBase64String(
+        RandomNumberGenerator.GetBytes(32)
+    );
+
+    // 3. Hash Session ID using SHA256
+    var hashedSessionId = Convert.ToBase64String(
+        SHA256.HashData(
+            Encoding.UTF8.GetBytes(sessionId)
+        )
+    );
+
+    // 4. Hash OTP using SHA256
+    var hashedOtp = Convert.ToBase64String(
+        SHA256.HashData(
+            Encoding.UTF8.GetBytes(code)
+        )
+    );
+
+    // 5. Create MFA session data
+    var mfaData = new MfaSessionData
+    {
+        HashedOtp = hashedOtp,
+        RemainingAttempts = 5
+    };
+
+    // 6. Redis Keys
+    var coolDown = $"cooldown:{hashedSessionId}";
+    var redisKey = $"mfa:{hashedSessionId}";
+
+    // 7. Serialize and store in Redis for 3 minutes
+    await _cache.SetStringAsync(
+        redisKey,
+        JsonSerializer.Serialize(mfaData),
+        new DistributedCacheEntryOptions
+        {
+            AbsoluteExpirationRelativeToNow =
+                TimeSpan.FromMinutes(3)
+        }
+    );
+
+    // 8. Save Session ID in HttpOnly Cookie
+    httpContext.Response.Cookies.Append(
+        "mfa-session",
+        sessionId,
+        new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = true,
+            SameSite = SameSiteMode.Strict,
+            Expires = DateTime.UtcNow.AddMinutes(3),
+            Path = "/"
+        }
+    );
+
+    // 9. Send MFA code via Gmail
+    await SendMfaCodeAsync(userEmail, code);
+}
+        public class MfaSessionData
+        {
+            public string HashedOtp { get; set; } = string.Empty;
+
+            public int RemainingAttempts { get; set; } = 5;
         }
     }
 }
-
-
-
-
 
 
 

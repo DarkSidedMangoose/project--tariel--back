@@ -2,6 +2,7 @@ using ASP.MongoDb.API.Middleware;
 using ASP.MongoDb.API.Repository;
 using ASP.MongoDb.API.Security.Permissions;
 using ASP.MongoDb.API.Services;
+using ASP.MongoDb.API.Services.TasksServices;
 using ASP.MongoDb.API.Settings;
 using ASP.MongoDb.API.SignalIR;
 using Microsoft.AspNetCore.Http.Features;
@@ -9,6 +10,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
+using StackExchange.Redis;
 using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -62,6 +64,18 @@ builder.Services.AddStackExchangeRedisCache(options =>
 {
     options.Configuration = builder.Configuration.GetConnectionString("RedisConnection");
 });
+builder.Services.AddSingleton<IConnectionMultiplexer>(sp =>
+{
+    var connectionString = builder.Configuration
+        .GetConnectionString("RedisConnection")
+        ?? throw new InvalidOperationException("Redis connection string missing");
+
+    return ConnectionMultiplexer.Connect(connectionString);
+});
+
+builder.Services.AddScoped<IDatabase>(sp =>
+    sp.GetRequiredService<IConnectionMultiplexer>().GetDatabase()
+);
 
 // ==================== MongoDB ====================
 builder.Services.Configure<MongoDbSettings>(builder.Configuration.GetSection("MongoDbSettings"));
@@ -96,10 +110,14 @@ builder.Services.AddScoped<IServerLogsRepository, ServerLogsRepository>();
 builder.Services.AddSingleton<RedisExample>(provider =>
 {
     var cache = provider.GetRequiredService<IDistributedCache>();
-    return new RedisExample(cache);
+    var redis = provider.GetRequiredService<IConnectionMultiplexer>();
+    var database = redis.GetDatabase();
+
+    return new RedisExample(cache,redis,database);
 });
 
 builder.Services.AddHostedService<HeartbeatService>();
+builder.Services.AddScoped<TaskTransactionsService>();
 
 // ==================== Controllers & Other ====================
 builder.Services.AddControllers();

@@ -21,181 +21,187 @@ namespace ASP.MongoDb.API.SignalIR
         private readonly IDistributedCache _cache;
         private readonly IUserRepository _userRepository;
         private readonly ISessionRepository _sessionRepository;
+        private readonly RedisExample _redisExample;
 
-        public NotificationHub(IDistributedCache cache, IUserRepository userRepository, ISessionRepository sessionRepository)
+        public NotificationHub(IDistributedCache cache, IUserRepository userRepository, ISessionRepository sessionRepository, RedisExample redisExample)
         {
             _cache = cache ?? throw new ArgumentNullException(nameof(cache));
             _userRepository = userRepository;
             _sessionRepository = sessionRepository;
+            _redisExample = redisExample;
         }
 
         // Called when a client connects
         public override async Task OnConnectedAsync()
         {
-            var userId = await UserId();
-            if (userId == null) return;
-
-            var user = await _userRepository.GetByIdAsync(userId);
-            if (user == null) return;
-
-            if (user.role != null && user.role == "Admin")
-            {
-                await Groups.AddToGroupAsync(Context.ConnectionId, "Admins");
-            }
-
             // Georgian time
             var georgianTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
+
             var utcNow = DateTime.UtcNow;
             var georgianNow = TimeZoneInfo.ConvertTimeFromUtc(utcNow, georgianTimeZone);
-            var georgianToday = georgianNow.Date;
 
-            var allSession = await _sessionRepository.GetAllAsync();
-            var lastDayOfSessions = allSession?.LastOrDefault();
+            var dayKey = georgianNow.ToString("yyyy-MM-dd");
+            var time = georgianNow.ToString("HH:mm:ss");
 
-            if (lastDayOfSessions != null)
+            var session = await GetSession();
+
+            if (session == null || !session.IsActive)
             {
-                // Convert stored day to Georgian time for comparison
-                var georgianLastDay = TimeZoneInfo.ConvertTimeFromUtc(lastDayOfSessions.day, georgianTimeZone).Date;
+                Context.Abort();
+                return;
+            }
+           
 
-                if (georgianToday == georgianLastDay)
+               
+
+
+                var user = await _userRepository.GetByIdAsync(session.UserId);
+                if (user == null)
                 {
-                    // Update existing session for today
-                    var userSession = lastDayOfSessions.CurrentDaySessions
-                        .FirstOrDefault(x => x.userId == userId);
+                    Context.Abort();
+                    return;
+                }
 
-                    if (userSession != null)
-                    {
-                        if(userSession.status == true)
-                        {
-                            await Clients.Client(userSession.connectionId)
-                 .SendAsync("forceLogout");
 
-                        }
 
-                        userSession.connectionId = Context.ConnectionId;
-                        userSession.whenConnected = georgianNow.ToString("HH:mm:ss");
-                        userSession.whenDisconnected = string.Empty;
-                        userSession.status = true;
-                    }
-                    else
-                    {
-                        var newUserSession = new CurrentDaySession
-                        {
-                            userId = userId,
-                            userName = user.fullname,
-                            connectionId = Context.ConnectionId,
-                            whenConnected = georgianNow.ToString("HH:mm:ss"),
-                            whenDisconnected = string.Empty,
-                            status = true
-                        };
-                        lastDayOfSessions.CurrentDaySessions.Add(newUserSession);
-                    }
 
-                    await _sessionRepository.UpdateAsync(lastDayOfSessions.id, lastDayOfSessions);
-                    await Clients.Group("Admins").SendAsync("UsersUpdate");
+                var connected = await _redisExample.SetConnectionAsync(
+                     session.SessionId,
+                     Context.ConnectionId,
+                     utcNow,
+                     time
+                 );
 
+                if (!connected)
+                {
+                    Context.Abort();
+                    return;
+                }
+
+            Context.Items["SessionId"] = session.SessionId;
+            Context.Items["UserId"] = session.UserId;
+
+            var mongoSession = await _sessionRepository.GetBySessionIdAsync(session.SessionId);
+
+                if (mongoSession != null)
+                {
+                    await _sessionRepository.UpdateConnectionAsync(
+                        session.SessionId,
+                        Context.ConnectionId,
+                        utcNow,
+                        time
+                    );
                 }
                 else
                 {
-                    // New day → create new Session
-                    var newSession = new Session
+                    mongoSession = new Session()
                     {
-                        day = georgianToday,
-                        CurrentDaySessions = new List<CurrentDaySession>
-                {
-                    new CurrentDaySession
-                    {
-                        userId = userId,
-                        userName = user.fullname,
-                        connectionId = Context.ConnectionId,
-                        whenConnected = georgianNow.ToString("HH:mm:ss"),
-                        whenDisconnected = string.Empty,
-                        status = true
-                    }
-                }
+                        SessionId = session.SessionId,
+                        UserId = session.UserId,
+                        UserName = session.UserName,
+                        ConnectionId = Context.ConnectionId,
+                        CreatedAt = utcNow,
+                        CreateAtGeorigaTime = time,
+                        LastActivity = utcNow,
+                        LastActivityGeorgiaTime = time,
+                        LastHeartbeat = utcNow,
+                        LastHeartBeatGeorgianTime = time,
+                        browser = session.browser,
+                        device = session.device,
+                        ipAddress = session.ipAddress,
+                        IsActive = session.IsActive
                     };
 
-                    await _sessionRepository.CreateAsync(newSession);
-                    await Clients.Group("Admins").SendAsync("UsersUpdate");
+                    await _sessionRepository.CreateAsync(mongoSession);
+                }
+                if (user.role != null && user.role == "Admin")
+                {
+                    await Groups.AddToGroupAsync(Context.ConnectionId, "Admins");
 
                 }
+                    await Clients.Group("Admins").SendAsync("UsersUpdate");
+                Console.WriteLine($"User Connected: {session.UserId}, ConnectionId: {Context.ConnectionId}");
+
+            
+
+
+
+
+
+
+
+
+
+
+
+
+
+            await base.OnConnectedAsync();
+            
+        }
+        // Called when a client disconnects
+        public override async Task OnDisconnectedAsync(Exception? exception)
+        {
+            // Georgian time
+            var georgianTimeZone =
+                TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
+
+            var utcNow = DateTime.UtcNow;
+
+            var georgianNow =
+                TimeZoneInfo.ConvertTimeFromUtc(
+                    utcNow,
+                    georgianTimeZone
+                );
+
+            var time = georgianNow.ToString("HH:mm:ss");
+
+            // SessionId-ის მიღება Context.Items-დან
+            if (!Context.Items.TryGetValue("SessionId", out var sessionIdObject)
+                || sessionIdObject is not string sessionId)
+            {
+                await base.OnDisconnectedAsync(exception);
+                return;
+            }
+
+            // UserId-ის მიღება
+            var userId = Context.Items.TryGetValue("UserId", out var userIdObject)
+                ? userIdObject as string
+                : null;
+
+            // Redis-ში ConnectionId-ის ატომური წაშლა
+            var removed = await _redisExample.RemoveConnectionIfMatchesAsync(
+                sessionId,
+                Context.ConnectionId
+            );
+
+            if (removed)
+            {
+                // MongoDB-ში შესაბამისი ConnectionId-ის წაშლა
+                await _sessionRepository.RemoveConnectionIfMatchesAsync(
+                    sessionId,
+                    Context.ConnectionId,
+                    utcNow,
+                    time
+                );
+
+                Console.WriteLine(
+                    $"User Disconnected: {userId}, ConnectionId: {Context.ConnectionId}"
+                );
+
+                // Admin-ის ინფორმირება
+                await Clients.Group("Admins").SendAsync("UsersUpdate");
             }
             else
             {
-                // No sessions yet → create first one
-                var newSession = new Session
-                {
-                    day = georgianToday,
-                    CurrentDaySessions = new List<CurrentDaySession>
-            {
-                new CurrentDaySession
-                {
-                    userId = userId,
-                    userName = user.fullname,
-                    connectionId = Context.ConnectionId,
-                    whenConnected = georgianNow.ToString("HH:mm:ss"),
-                    whenDisconnected = string.Empty,
-                    status = true
-                }
-            }
-                };
-
-                await _sessionRepository.CreateAsync(newSession);
-            await Clients.Group("Admins").SendAsync("UsersUpdate");
+                Console.WriteLine(
+                    $"Old connection ignored: {Context.ConnectionId}"
+                );
             }
 
-            UserConnections[userId] = Context.ConnectionId;
-            HeartbeatTracker[Context.ConnectionId] = DateTime.UtcNow;
-
-            Console.WriteLine($"User Connected: {userId}, ConnectionId: {Context.ConnectionId}");
-            await base.OnConnectedAsync();
-        }
-        // Called when a client disconnects
-       public override async Task OnDisconnectedAsync(Exception? exception)
-{
-    var userId = await UserId();
-    if (string.IsNullOrEmpty(userId))
-    {
-        Console.WriteLine("User ID could not be retrieved during disconnection.");
-        await base.OnDisconnectedAsync(exception);
-        return;
-    }
-
-    // Remove from trackers
-    UserConnections.TryRemove(userId, out _);
-    HeartbeatTracker.TryRemove(Context.ConnectionId, out _);
-
-    var allSession = await _sessionRepository.GetAllAsync();
-    var lastDayOfSessions = allSession?.LastOrDefault();
-
-    if (lastDayOfSessions != null)
-    {
-        // მოძებნე კონკრეტული userId‑ის სესია
-        var userSession = lastDayOfSessions.CurrentDaySessions
-            .FirstOrDefault(x => x.userId == userId && x.connectionId == Context.ConnectionId);
-
-        if (userSession != null)
-        {
-            var georgianTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
-            var georgianNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, georgianTimeZone);
-
-            userSession.whenDisconnected = georgianNow.ToString("HH:mm:ss");
-            userSession.status = false;
-
-            await _sessionRepository.UpdateAsync(lastDayOfSessions.id, lastDayOfSessions);
-            await Clients.Group("Admins").SendAsync("UsersUpdate");
-        }
-    }
-
-    Console.WriteLine($"User Disconnected: {userId}, ConnectionId: {Context.ConnectionId}");
             await base.OnDisconnectedAsync(exception);
-}
-
-
-        public static void RemoveConnection(string connectionId)
-        {
-            HeartbeatTracker.TryRemove(connectionId, out _);
         }
+
 
         // Send data to a specific user
         public async Task SendDataToUser(string userId, string message)
@@ -207,12 +213,35 @@ namespace ASP.MongoDb.API.SignalIR
         }
 
         // Heartbeat Pong
-        public Task Pong()
+        public async Task Pong()
         {
-            HeartbeatTracker[Context.ConnectionId] = DateTime.UtcNow;
-            Console.WriteLine($"Pong received from {Context.ConnectionId}");
-            return Task.CompletedTask;
+            if (!Context.Items.TryGetValue(
+                "SessionId",
+                out var sessionIdObject)
+                || sessionIdObject is not string sessionId)
+            {
+                return;
+            }
+
+            var updated = await _redisExample.UpdateHeartbeatAsync(
+                sessionId,
+                Context.ConnectionId
+            );
+
+            if (!updated)
+            {
+                Console.WriteLine(
+                    $"Heartbeat rejected: {Context.ConnectionId}"
+                );
+
+                return;
+            }
+
+            Console.WriteLine(
+                $"Heartbeat updated: {Context.ConnectionId}"
+            );
         }
+
 
         // Expose active connections for HeartbeatService
         public static IReadOnlyDictionary<string, DateTime> GetActiveConnections()
@@ -223,12 +252,23 @@ namespace ASP.MongoDb.API.SignalIR
         // Resolve userId from session-token
         public async Task<string?> UserId()
         {
-            var sessionToken = Context.GetHttpContext()?.Request.Cookies["session-token"];
-            if (string.IsNullOrEmpty(sessionToken)) return null;
+            var session = await GetSession();
 
-            var inputHash = TokenHelper.HashedThings(sessionToken);
-            var userId = await _cache.GetStringAsync($"session:{inputHash}");
-            return string.IsNullOrEmpty(userId) ? null : userId;
+            return session?.UserId;
+        }
+        public async Task<Session?> GetSession()
+        {
+            var sessionToken =
+                Context.GetHttpContext()
+                       ?.Request.Cookies["session-token"];
+
+            if (string.IsNullOrEmpty(sessionToken))
+                return null;
+
+            var hashedToken =
+                TokenHelper.HashedThings(sessionToken);
+
+            return await _redisExample.GetSessionWithoutRefreshAsync(hashedToken);
         }
     }
 }

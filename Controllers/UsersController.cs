@@ -103,8 +103,23 @@ namespace ASP.MongoDb.API.Controllers
             try
             {
                 var hashedToken = TokenHelper.HashedThings(sessionToken);
-                var userId = await _redisExample.GetUserIdBySessionToken(hashedToken);
 
+                var session =
+    await _redisExample.GetSessionByToken(hashedToken);
+
+                if (session == null)
+                {
+                    await _logger.WriteLogAsync("ERROR", " მოთხოვნის დროს session ვერ მოიძებნა", "CheckToken");
+                    return Unauthorized("სესია ვერ მოიძებნა");
+                }
+
+                if (!session.IsActive)
+                {
+                    await _logger.WriteLogAsync("ERROR", " მოთხოვნის დროს session არ არის აქტიური", "CheckToken");
+
+                    return Unauthorized("სესია არაა აქტიური");
+                }
+                var userId = session.UserId;
                 if (userId != null)
                 {
                     await _logger.WriteLogAsync("SUCCESS", $" სესიის ტოკენი წარმატებით მოიძებნა UserId: {userId}", "CheckToken");
@@ -191,11 +206,29 @@ namespace ASP.MongoDb.API.Controllers
             currentUser.phone = user.phone;
             currentUser.email = user.email;
             currentUser.username = user.username;
+            if(currentUser.status == "არა აქტიური" && user.status == "აქტიური")
+            {
+            currentUser.status = user.status;
+                currentUser.isAdminBloked = false;
+            }
+            else if(currentUser.status == "აქტიური" && user.status == "არა აქტიური")
+            {
+                currentUser.isAdminBloked = true;
+                currentUser.status = user.status;
+            }else if(currentUser.status == "აქტიური" && user.status == "აქტიური")
+            {
+                currentUser.isAdminBloked = false;
+                currentUser.status = user.status;
+            }
+            else if(currentUser.status == "არა აქტიური" && user.status == "არა აქტიური")
+            {
+                currentUser.isAdminBloked = true;
+                currentUser.status = user.status;
+            }
 
             if (!string.IsNullOrEmpty(user.passwordHash))
                 currentUser.passwordHash = BCrypt.Net.BCrypt.HashPassword(user.passwordHash);
 
-            currentUser.status = user.status;
 
             await _repository.UpdateAsync(user.id, currentUser);
 
@@ -241,7 +274,24 @@ namespace ASP.MongoDb.API.Controllers
             }
 
             var hashedToken = TokenHelper.HashedThings(sessionToken);
-            var userId = await _redisExample.GetUserIdBySessionToken(hashedToken);
+            var session =
+    await _redisExample.GetSessionByToken(hashedToken);
+
+            if (session == null)
+            {
+                await _logger.WriteLogAsync("ERROR", " Redis-ში სესია ვერ მოიძებნა", "getUserInfoDetails");
+
+                return Unauthorized("სესია ვერ მოიძებნა");
+            }
+
+            if (!session.IsActive)
+            {
+                await _logger.WriteLogAsync("ERROR", " სესია არ არის აქტიური ", "getUserInfoDetails");
+
+                return Unauthorized("სესია არაა აქტიური");
+            }
+
+            var userId = session.UserId;
 
             if (string.IsNullOrEmpty(userId))
             {
@@ -314,7 +364,26 @@ namespace ASP.MongoDb.API.Controllers
             }
 
             var hashedToken = TokenHelper.HashedThings(sessionToken);
-            var userId = await _redisExample.GetUserIdBySessionToken(hashedToken);
+
+
+            var session =
+                await _redisExample.GetSessionByToken(hashedToken);
+
+            if (session == null)
+            {
+                await _logger.WriteLogAsync("ERROR", " Redis-ში სესია ვერ მოიძებნა", "GetUserInfo");
+
+                return Unauthorized("სესია ვერ მოიძებნა");
+            }
+
+            if (!session.IsActive)
+            {
+                await _logger.WriteLogAsync("ERROR", " სესია არ არის აქტიური ", "GetUserInfo");
+
+                return Unauthorized("სესია არაა აქტიური");
+            }
+
+            var userId = session.UserId;
 
             if (string.IsNullOrEmpty(userId))
             {
@@ -466,7 +535,7 @@ namespace ASP.MongoDb.API.Controllers
                                                  u.fullname.Contains(filterData.searchData, StringComparison.OrdinalIgnoreCase));
             }
 
-            var result = filteredUsers.Select(u => new { u.id, u.fullname, u.position, u.level, u.status });
+            var result = filteredUsers.Select(u => new { u.id, u.fullname, u.position, u.phone, u.level, u.status });
 
             await _logger.WriteLogAsync("SUCCESS", $" წარმატებით დაბრუნდა {result.Count()} ჩანაწერი", "getFilteredUsers");
             return Ok(result);
@@ -495,7 +564,25 @@ namespace ASP.MongoDb.API.Controllers
             try
             {
                 var hashedToken = TokenHelper.HashedThings(sessionToken);
-                var userId = await _redisExample.GetUserIdBySessionToken(hashedToken);
+                var session =
+                 await _redisExample.GetSessionByToken(hashedToken);
+
+                if (session == null)
+                {
+                    await _logger.WriteLogAsync("ERROR", " Redis-ში Session ვერ მოიძებნა", "CheckAdminPermission");
+
+                    return (null, NotFound("სესია ვერ მოიძებნა"));
+                }
+
+                if (!session.IsActive)
+                {
+                    await _logger.WriteLogAsync("ERROR", " Redis-ში Session არ იყო აქტიური {IsActive=false}", "CheckAdminPermission");
+
+                    return (null,
+                        Unauthorized("სესია არ არის აქტიური"));
+                }
+
+                var userId = session.UserId;
 
                 if (string.IsNullOrEmpty(userId))
                 {
@@ -505,24 +592,16 @@ namespace ASP.MongoDb.API.Controllers
 
                 if (!await _userRoles.HasRole(userId, "Admin"))
                 {
-                    var userWhoTakeAction = await _repository.GetByIdAsync(userId);
-                    if (userWhoTakeAction != null)
-                    {
-                        userWhoTakeAction.status = "არა აქტიური";
-                        await _repository.UpdateAsync(userId, userWhoTakeAction);
-                    }
+                    await _logger.WriteLogAsync(
+                        "WARNING",
+                        $"მომხმარებელს {userId} არ აქვს Admin-ის უფლება",
+                        "CheckAdminPermission"
+                    );
 
-                    HttpContext.Session.Remove("session-token");
-                    Response.Cookies.Append("session-token", "", new CookieOptions
-                    {
-                        Expires = DateTime.UtcNow.AddDays(-1),
-                        HttpOnly = true,
-                        Secure = true,
-                        SameSite = SameSiteMode.Strict
-                    });
-
-                    await _logger.WriteLogAsync("ERROR", $" მომხმარებელი {userId} სცადა ადმინის უფლების გარეშე მოქმედება და დაბლოკილია", "CheckAdminPermission");
-                    return (null, Unauthorized("წვდომა შეზღუდულია არ ხარ ადმინი მომხმარებელი დაბლოკილია"));
+                    return (
+                        null,
+                        StatusCode(403, "წვდომა აკრძალულია")
+                    );
                 }
 
                 await _logger.WriteLogAsync("SUCCESS", $" წარმატებით გაიარა UserId: {userId}", "CheckAdminPermission");

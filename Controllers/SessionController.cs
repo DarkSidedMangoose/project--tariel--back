@@ -3,6 +3,7 @@ using ASP.MongoDb.API.Security.Permissions;
 using ASP.MongoDb.API.Services;
 using DocumentFormat.OpenXml.Bibliography;
 using Microsoft.AspNetCore.Mvc;
+using System.Text.Json;
 using static ASP.MongoDb.API.Controllers.TasksController;
 
 namespace ASP.MongoDb.API.Controllers
@@ -43,11 +44,14 @@ namespace ASP.MongoDb.API.Controllers
             try
             {
 
-                var a = await _sessionRepository.GetAllAsync();
-                var last = a.LastOrDefault();
-                await _logger.WriteLogAsync("SUCCESS", $"მოთხოვნა წარმატებით შესრულდა", "getSessions");
+                var currentSessions = await _redisExample.GetAllSessionsAsync();
 
-                return Ok(last);
+                Console.WriteLine($"Sessions Count: {currentSessions.Count}");
+
+                var json = JsonSerializer.Serialize(currentSessions);
+                Console.WriteLine(json);
+
+                return Ok(currentSessions);
             }
             catch (Exception ex)
             {
@@ -72,7 +76,30 @@ namespace ASP.MongoDb.API.Controllers
             try
             {
                 var hashedToken = TokenHelper.HashedThings(sessionToken);
-                var userId = await _redisExample.GetUserIdBySessionToken(hashedToken);
+                var session = await _redisExample.GetSessionByToken(hashedToken);
+
+                if (session == null)
+                {
+                    await _logger.WriteLogAsync(
+                        "ERROR",
+                        "Session ვერ მოიძებნა Redis-ში",
+                        "getUserIdViaSessionToken");
+
+                    return (null, StatusCode(500, "სესიის პრობლემა"));
+
+                }
+
+                if (!session.IsActive)
+                {
+                    await _logger.WriteLogAsync(
+                        "ERROR",
+                        $"Session არ არის აქტიური UserId: {session.UserId}",
+                        "CheckAdminPermission");
+
+                    return (null, Unauthorized("სესია არ არის აქტიური")); ;
+                }
+
+                var userId = session.UserId;
 
                 if (string.IsNullOrEmpty(userId))
                 {

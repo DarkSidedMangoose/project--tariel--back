@@ -6,6 +6,9 @@ namespace ASP.MongoDb.API.Entities
 {
     public class Tasks
     {
+
+
+
         [BsonId]
         [BsonRepresentation(MongoDB.Bson.BsonType.ObjectId)]
 
@@ -63,7 +66,30 @@ namespace ASP.MongoDb.API.Entities
     }
     }
 
+    
+        public class TaskListDto
+        {
+            public string? id { get; set; }
+            public string? workingCode { get; set; }
+            public string? convicted { get; set; }
+            public string? registerDate { get; set; }
+            public string? lawyer { get; set; }
 
+            public List<Tasks.TaskLogEntry>? dataLogs { get; set; }
+
+            public string? statusIdentifier { get; set; }
+            public string? lawyerId { get; set; }
+            public string? region { get; set; }
+        
+        }
+
+
+        public class TaskFieldResult<T>
+        {
+            public bool Found { get; set; }
+
+            public T? Data { get; set; }
+        }
 
 }
 

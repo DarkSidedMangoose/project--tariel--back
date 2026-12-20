@@ -5,6 +5,7 @@ using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using MongoDB.Bson;
 using System.Drawing;
 using System.Text.RegularExpressions;
@@ -25,113 +26,103 @@ namespace ASP.MongoDb.API.Controllers
             _logger = new FileLogger(configuration, "GenerateAPI");
         }
 
-        [HttpGet("getAll")]
-        public async Task<IActionResult> GetAll()
+       
+
+        [HttpGet("getTemplatesName")]
+        public async Task<IActionResult> GetTemplates(
+     [FromQuery] FirstDownloadProps response)
         {
-            await _logger.WriteLogAsync("INFO", "ყველა დოკუმენტის წამოღება დაიწყო", "getAll");
+            await _logger.WriteLogAsync(
+                "INFO",
+                "შაბლონების და აიდების წამოღება დაიწყო",
+                "getTemplates"
+            );
+
             try
             {
-                var result = await _generateFilesRepository.GetAllAsync();
-                if (result == null || !result.Any())
-                {
-                    await _logger.WriteLogAsync("ERROR", "მონაცემები ვერ მოიძებნა", "getAll");
-                    return NotFound("შაბლონების მონაცემები ვერ მოიძებნა");
-                }
+                var templateList =
+                    await _generateFilesRepository.GetFilteredTemplatesAsync(
+                        null,
+                        response.baseName,
+                        response.downloadedTemplateNumber,
+                        response.definedTemplateOnDownloadClick
+                    );
 
-                await _logger.WriteLogAsync("SUCCESS", $"დაბრუნდა {result.Count()} ჩანაწერი", "getAll");
-                return Ok(result);
+                var totalCount =
+                    await _generateFilesRepository.GetTemplatesCountAsync(
+                        response.baseName
+                    );
+
+                await _logger.WriteLogAsync(
+                    "SUCCESS",
+                    $"დაბრუნდა {templateList.Count} შაბლონი",
+                    "getTemplates"
+                );
+
+                return Ok(new
+                {
+                    message = "შაბლონები განახლდა წარმატებით",
+                    templateList,
+                    totalCount
+                });
             }
             catch (Exception ex)
             {
-                await _logger.WriteLogAsync("ERROR", $"Exception: {ex.Message}", "getAll");
+                await _logger.WriteLogAsync(
+                    "ERROR",
+                    $"Exception: {ex.Message}",
+                    "getTemplates"
+                );
+
                 return StatusCode(500, "სერვერის პრობლემა");
             }
         }
 
-        [HttpGet("getTemplatesName")]
-        public async Task<IActionResult> GetTemplates()
-        {
-            await _logger.WriteLogAsync("INFO", "შაბლონების სახელების და აიდების წამოღება დაიწყო", "getTemplates");
-
-            var allData = await _generateFilesRepository.GetAllAsync();
-            if (allData == null || !allData.Any())
-            {
-                await _logger.WriteLogAsync("ERROR", "მონაცემთა ბაზასთან დაკავშირება ვერ მოხდა", "getTemplates");
-                return BadRequest("მონაცემთა ბაზასთან დაკავშირების პრობლემა");
-            }
-
-            var templateList = allData.Select(t => t.templateName).ToList();
-            var templateIds = allData.Select(t => t.id).ToList();
-
-            await _logger.WriteLogAsync("SUCCESS", $"დაბრუნდა {templateList.Count} შაბლონი", "getTemplates");
-
-            return Ok(new
-            {
-                message = "შაბლონები განახლდა წარმატებით",
-                templateList,
-                templateIds
-            });
-        }
-
         [HttpGet("getFilteredTemplateNames")]
-        public async Task<IActionResult> GetFilteredTemplateNames([FromQuery] string? search)
+        public async Task<IActionResult> GetFilteredTemplateNames([FromQuery] SearchTemplatesProps searchProps)
         {
-            await _logger.WriteLogAsync("INFO", "ფილტრირებული შაბლონის სახელების და Id-ების ჩატვირთვა დაიწყო", "getFilteredTemplateNames");
+            await _logger.WriteLogAsync("INFO", "ფილტრირებული შაბლონების წამოღება დაიწყო", "getFilteredTemplateNames");
 
-            var allData = await _generateFilesRepository.GetAllAsync();
-            if (allData == null)
+            try
             {
-                await _logger.WriteLogAsync("ERROR", "ბაზასთან დაკავშირების პრობლემა", "getFilteredTemplateNames");
-                return BadRequest("ბაზასთან კავშირის პრობლემა");
+                var templateList =
+         await _generateFilesRepository.GetFilteredTemplatesAsync(
+        searchProps.search,
+        searchProps.baseName,
+        searchProps.downloadedTemplateNumber,
+        searchProps.definedTemplateOnDownloadClick
+    );
+
+                await _logger.WriteLogAsync("SUCCESS", $"დაბრუნდა {templateList.Count} ჩანაწერი", "getFilteredTemplateNames");
+
+                return Ok(new
+                {
+                    message = "შაბლონები გაიფილტრა წარმატებით",
+                    templateList
+                });
             }
-
-            if (!string.IsNullOrEmpty(search))
+            catch (Exception ex)
             {
-                allData = allData
-                    .Where(t => t.templateName.Contains(search, StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-
-                await _logger.WriteLogAsync("SUCCESS", $"search='{search}', დაბრუნდა {allData.Count()} ჩანაწერი", "getFilteredTemplateNames");
+                await _logger.WriteLogAsync("ERROR", $"Exception: {ex.Message}", "getFilteredTemplateNames");
+                return StatusCode(500, "სერვერის პრობლემა");
             }
-            else
-            {
-                await _logger.WriteLogAsync("SUCCESS", $"search=null, დაბრუნდა {allData.Count()} ჩანაწერი", "getFilteredTemplateNames");
-            }
-
-            var templateList = allData.Select(t => t.templateName).ToList();
-            var templateIds = allData.Select(t => t.id).ToList();
-
-            return Ok(new
-            {
-                message = "შაბლონები გაიფილტრა წარმატებით",
-                templateList,
-                templateIds
-            });
         }
 
         [HttpGet("getTemplateState")]
         public async Task<IActionResult> GetTemplateState([FromQuery] string? templateId)
         {
-            await _logger.WriteLogAsync("INFO", "შაბლონის ინფორმაციის წამოღება დაიწყო აიდით", "getTemplateState");
+            await _logger.WriteLogAsync("INFO", "შაბლონის ინფორმაციის წამოღება დაიწყო", "getTemplateState");
 
             if (string.IsNullOrEmpty(templateId))
-            {
-                await _logger.WriteLogAsync("ERROR", "TemplateId არის null", "getTemplateState");
                 return BadRequest("შაბლონის id ვერ მოიძებნა");
-            }
 
             var templateData = await _generateFilesRepository.GetByIdAsync(templateId);
             if (templateData == null)
-            {
-                await _logger.WriteLogAsync("ERROR", "TemplateData არის null", "getTemplateState");
-                return BadRequest("templateData არის null");
-            }
+                return BadRequest("შაბლონი ვერ მოიძებნა");
 
-            await _logger.WriteLogAsync("SUCCESS", $"შაბლონი {templateData.templateName} ჩამოიტვირთა წარმატებით", "getTemplateState");
+            await _logger.WriteLogAsync("SUCCESS", $"შაბლონი {templateData.templateName} ჩამოიტვირთა", "getTemplateState");
             return Ok(templateData);
         }
-
-        // ... (AddNewTemplate, DeleteTemplate, UpdateTemplate remain mostly the same - minor improvements)
 
         [HttpPost("addNewTemplate")]
         public async Task<IActionResult> AddNewTemplate([FromBody] GenerateFiles? response)
@@ -139,10 +130,9 @@ namespace ASP.MongoDb.API.Controllers
             await _logger.WriteLogAsync("INFO", "ახალი შაბლონის დამატება დაიწყო", "addNewTemplate");
 
             if (response == null)
-            {
-                await _logger.WriteLogAsync("ERROR", "response არის null", "addNewTemplate");
                 return BadRequest("მომხმარებლისგან მიღებული მოთხოვნა არის null");
-            }
+
+            response.whenAdded = DateTime.UtcNow;
 
             await _generateFilesRepository.CreateAsync(response);
             await _logger.WriteLogAsync("SUCCESS", $"ახალი შაბლონი დაემატა: {response.templateName}", "addNewTemplate");
@@ -150,119 +140,78 @@ namespace ASP.MongoDb.API.Controllers
             return Ok("შაბლონი დაემატა წარმატებით");
         }
 
-        // Keep your other CRUD methods (Delete, Update) as they are, or let me know if you want them cleaned too.
-
-        [HttpPost("generateWordFile")]
-        public async Task<IActionResult> GenerateWordFile([FromBody] GenerateFiles? response)
-        {
-            if (response == null)
-                return BadRequest("მოთხოვნა ცარიელია");
-
-            await _logger.WriteLogAsync("INFO", "ფაილის გენერაცია დაიწყო", "generateWordFile");
-
-            try
-            {
-                var safeName = Regex.Replace(response.templateName ?? "output", @"[^a-zA-Z0-9_\-]", "");
-                if (string.IsNullOrWhiteSpace(safeName)) safeName = "output";
-                var fileName = safeName + ".docx";
-
-                using var memStream = new MemoryStream();
-                using (var wordDoc = WordprocessingDocument.Create(memStream, WordprocessingDocumentType.Document, true))
-                {
-                    var mainPart = wordDoc.AddMainDocumentPart();
-                    mainPart.Document = new Document(new Body());
-
-                    if (response.templateState != null)
-                    {
-                        foreach (var section in response.templateState)
-                        {
-                            if (section.children == null) continue;
-
-                            foreach (var child in section.children)
-                            {
-                                if (IsQuestionary(child))
-                                {
-                                    ProcessQuestionary(child, mainPart.Document.Body);
-                                }
-                                else
-                                {
-                                    var paragraph = BuildParagraph(child);
-                                    mainPart.Document.Body.Append(paragraph);
-                                }
-                            }
-                        }
-                    }
-
-                    mainPart.Document.Save();
-                }
-
-                memStream.Position = 0;
-                await _logger.WriteLogAsync("INFO", $"Word ფაილი წარმატებით შეიქმნა: {fileName}", "generateWordFile");
-
-                return File(memStream.ToArray(),
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    fileName);
-            }
-            catch (Exception ex)
-            {
-                await _logger.WriteLogAsync("ERROR", $"GenerateWordFile Exception: {ex.Message}", "generateWordFile");
-                return StatusCode(500, "პრობლემა დაუკავშირდით დეველოპერს");
-            }
-        }
-
         [HttpPut("updateTemplate")]
         public async Task<IActionResult> UpdateTemplate([FromBody] GenerateFiles response)
         {
-            await _logger.WriteLogAsync("INFO", "მოთხოვნა დაიწყო", "updateTemplate");
+            await _logger.WriteLogAsync("INFO", "შაბლონის განახლება დაიწყო", "updateTemplate");
 
             if (response == null)
-            {
-                await _logger.WriteLogAsync("ERROR", " response არის null", "updateTemplate");
                 return BadRequest("მომხმარებლისგან ვერ მოხდა ინფორმაციის მიღება");
-            }
 
             try
             {
-                await _generateFilesRepository.UpdateAsync(response.id, response);
-                await _logger.WriteLogAsync("SUCCESS", $" Template {response.id} განახლდა MongoDB-ში", "updateTemplate");
 
-                return Ok("შაბლონი დაემატა წარმატებით ბაზაზე");
+                await _generateFilesRepository.UpdateAsync(response.id, response);
+                await _logger.WriteLogAsync("SUCCESS", $"შაბლონი {response.id} განახლდა", "updateTemplate");
+                return Ok("შაბლონი განახლდა წარმატებით");
             }
             catch (Exception ex)
             {
                 await _logger.WriteLogAsync("ERROR", $"UpdateTemplate Exception: {ex.Message}", "updateTemplate");
-                return StatusCode(StatusCodes.Status500InternalServerError, $"Unexpected error: {ex.Message}");
+                return StatusCode(500, $"Unexpected error: {ex.Message}");
             }
         }
-       
-
-        
-
-     
-
 
         [HttpDelete("deleteTemplate")]
         public async Task<IActionResult> DeleteTemplate([FromQuery] string id)
         {
-            await _logger.WriteLogAsync("INFO", " შაბლონის წაშლა დაიწყო", "deleteTemplate");
+            await _logger.WriteLogAsync("INFO", "შაბლონის წაშლა დაიწყო", "deleteTemplate");
 
-            if (!ObjectId.TryParse(id, out ObjectId objectId))
-            {
-                await _logger.WriteLogAsync("ERROR", " id ფორმატი არასწორია", "deleteTemplate");
-                return BadRequest("Id- არასწორი ფორმატი");
-            }
+            if (!ObjectId.TryParse(id, out _))
+                return BadRequest("Id-ის ფორმატი არასწორია");
 
             var success = await _generateFilesRepository.DeleteAsync(id);
             if (!success)
-            {
-                await _logger.WriteLogAsync("ERROR", $" ვერ წაიშალა template Id: {id}", "deleteTemplate");
-                return BadRequest($"შაბლონი ID-{id}- ს წაშლა ვერ მოხერხდა");
-            }
+                return BadRequest($"შაბლონი ID-{id} ვერ წაიშალა");
 
-            await _logger.WriteLogAsync("SUCCESS", $" წარმატებით წაიშალა Id: {id}", "deleteTemplate");
-            return Ok($"შაბლონი {id} წაიშალა წარმატებით ბაზიდან ");
+            await _logger.WriteLogAsync("SUCCESS", $"შაბლონი {id} წაიშალა წარმატებით", "deleteTemplate");
+            return Ok($"შაბლონი {id} წაიშალა წარმატებით");
         }
-       
+
+        // ====================== გენერაციის მეთოდები ======================
+
+
+        [HttpPut("makeTemplateAsFavoriteOrNot")]
+        public async Task<IActionResult> MakeTemplateAsFavouriteOrNot(
+            [FromBody] FavoriteProps response)
+        {
+            if (response == null || !ObjectId.TryParse(response.id, out _))
+                return BadRequest("შაბლონის ID არასწორია");
+
+            try
+            {
+                var success =
+                    await _generateFilesRepository.UpdateTemplateFavoriteAsync(
+                        response.id,
+                        response.fav
+                    );
+
+                if (!success)
+                    return NotFound("შაბლონი ვერ მოიძებნა");
+
+                return Ok("ყველაფერი განახლდა წარმატებით");
+            }
+            catch (Exception ex)
+            {
+                await _logger.WriteLogAsync(
+                    "ERROR",
+                    $"Favorite update exception: {ex.Message}",
+                    "makeTemplateAsFavoriteOrNot"
+                );
+
+                return StatusCode(500, "სერვერის პრობლემა");
+            }
+        }
 
         [HttpPost("generateWordFileNd")]
         public async Task<IActionResult> GenerateWordFileNd([FromBody] GenerateFilesNd? response)
@@ -278,47 +227,20 @@ namespace ASP.MongoDb.API.Controllers
                 if (oldTemplate?.templateState == null)
                     return BadRequest("შაბლონი ვერ მოიძებნა");
 
-                // === Apply user answers ===
+                // მონაცემების მომზადება
                 ApplyQuestionaryAnswers(oldTemplate, response);
                 ApplyPlaceholders(oldTemplate, response);
                 ApplyTables(oldTemplate, response);
 
-                // === Generate Word ===
+                // დოკუმენტის გენერაცია
+                var documentBytes = GenerateWordDocument(oldTemplate);
+
                 var safeName = Regex.Replace(response.templateName ?? "output", @"[^a-zA-Z0-9_\-]", "");
-                if (string.IsNullOrWhiteSpace(safeName)) safeName = "output";
-                var fileName = safeName + ".docx";
+                var fileName = (string.IsNullOrWhiteSpace(safeName) ? "output" : safeName) + ".docx";
 
-                using var memStream = new MemoryStream();
-                using (var wordDoc = WordprocessingDocument.Create(memStream, WordprocessingDocumentType.Document, true))
-                {
-                    var mainPart = wordDoc.AddMainDocumentPart();
-                    mainPart.Document = new Document(new Body());
+                await _logger.WriteLogAsync("SUCCESS", $"Word ფაილი წარმატებით შეიქმნა: {fileName}", "generateWordFileNd");
 
-                    foreach (var section in oldTemplate.templateState)
-                    {
-                        if (section.children == null) continue;
-
-                        foreach (var child in section.children)
-                        {
-                            if (IsQuestionary(child))
-                            {
-                                ProcessQuestionary(child, mainPart.Document.Body);
-                            }
-                            else
-                            {
-                                var paragraph = BuildParagraph(child);
-                                mainPart.Document.Body.Append(paragraph);
-                            }
-                        }
-                    }
-
-                    mainPart.Document.Save();
-                }
-
-                memStream.Position = 0;
-                await _logger.WriteLogAsync("INFO", $"Word ფაილი წარმატებით შეიქმნა: {fileName}", "generateWordFileNd");
-
-                return File(memStream.ToArray(),
+                return File(documentBytes,
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     fileName);
             }
@@ -329,7 +251,42 @@ namespace ASP.MongoDb.API.Controllers
             }
         }
 
+
+
         #region Helper Methods
+
+        private byte[] GenerateWordDocument(GenerateFiles template)
+        {
+            using var memStream = new MemoryStream();
+
+            using (var wordDoc = WordprocessingDocument.Create(memStream, WordprocessingDocumentType.Document, true))
+            {
+                var mainPart = wordDoc.AddMainDocumentPart();
+                mainPart.Document = new Document(new Body());
+
+                foreach (var section in template.templateState)
+                {
+                    if (section.children == null) continue;
+
+                    foreach (var child in section.children)
+                    {
+                        if (IsQuestionary(child))
+                        {
+                            ProcessQuestionary(child, mainPart.Document.Body);
+                        }
+                        else
+                        {
+                            var paragraph = BuildParagraph(child);
+                            mainPart.Document.Body.Append(paragraph);
+                        }
+                    }
+                }
+
+                mainPart.Document.Save();
+            }
+
+            return memStream.ToArray();
+        }
 
         private void ApplyQuestionaryAnswers(GenerateFiles oldTemplate, GenerateFilesNd response)
         {
@@ -519,16 +476,41 @@ namespace ASP.MongoDb.API.Controllers
 
         #endregion
     }
+}
 
-    // Keep your DTOs if needed
-    public class GenerateFilesNd
+
+
+
+// Keep your DTOs if needed
+public class GenerateFilesNd
     {
         public string templateName { get; set; }
         public TemplateState templateState { get; set; }
         public string templateId { get; set; }
-    }
+}
 
-    public class TemplateState
+public class SearchTemplatesProps {
+    public string search { get; set; }
+    public int downloadedTemplateNumber { get; set; }
+    public int definedTemplateOnDownloadClick { get; set; }
+    public string baseName { get; set; }
+}
+
+public class FirstDownloadProps
+{
+    public string baseName { get; set; }
+    public int downloadedTemplateNumber { get; set; }
+    public int definedTemplateOnDownloadClick { get; set; }
+}
+
+public class DownloadedTemplateNumber
+{
+    public int downloadedTemplateNumber { get; set; }
+    public int definedTemplateOnDownloadClick { get; set; }
+    public bool isClicked { get; set; }
+}
+
+public class TemplateState
     {
 
 
@@ -583,5 +565,10 @@ namespace ASP.MongoDb.API.Controllers
         public string questionName { get; set; }
     }
 
-    // Add other DTOs (TemplateState, etc.) if they are not already in Entities
+// Add other DTOs (TemplateState, etc.) if they are not already in Entities
+
+
+public class FavoriteProps { 
+    public string id { get; set; }
+    public bool fav { get; set; }
 }
