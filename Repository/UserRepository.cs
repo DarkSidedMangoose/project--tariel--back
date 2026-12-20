@@ -9,7 +9,7 @@ namespace ASP.MongoDb.API.Repository
     public interface IUserRepository : IRepository<Users>
     {
         Task<bool> IncrementOnGoingTasksAsync(IClientSessionHandle session,string userId);
-        Task<bool> UpdateUserWhenRecoverTaskAsync(IClientSession session, UpdateUserWhenRecoverTaskAsyncDto userInfo);
+        Task<bool> UpdateUserWhenRecoverTaskAsync(IClientSessionHandle session, UpdateUserWhenRecoverTaskAsyncDto userInfo);
         Task<bool> DecrementOnGoingTaskAsync(IClientSessionHandle session,string userId);
         Task<Users?> GetByUsername(string Username);
 
@@ -61,7 +61,7 @@ namespace ASP.MongoDb.API.Repository
                 .Set(x => x.rating, userInfo.rating)
                 .Inc(x => userInfo.isLoosed ? x.loseTasks : x.winTasks, -1)
                 .Inc(x => x.amountOfFinishedTasks, -1)
-                .Set(x => x.amountOfOnGoingTasks, 1);
+                .Inc(x => x.amountOfOnGoingTasks, 1);
 
 
             var result = await _collection.UpdateOneAsync(

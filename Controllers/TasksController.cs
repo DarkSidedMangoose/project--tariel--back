@@ -27,7 +27,7 @@ namespace ASP.MongoDb.API.Controllers
         private readonly IHubContext<NotificationHub> _hubContext;
         private readonly IUserRepository _userRepository;
         private readonly ITasksRepository _tasksRepository;
-        private readonly TaskTransactionsService _taskCreationService;
+        private readonly TaskTransactionsService _taskTransactionsService;
         private readonly RedisExample _redisExample;
         private readonly IFileService _fileService;
         private readonly FileLogger _logger;
@@ -37,7 +37,7 @@ namespace ASP.MongoDb.API.Controllers
        
         public TasksController(
             ITasksRepository tasksRepository,
-            TaskTransactionsService taskCreationService,
+            TaskTransactionsService taskTransactionsService,
             IUserRepository userRepository,
             IHubContext<NotificationHub> hubContext,
             RedisExample redisExample,
@@ -47,7 +47,7 @@ namespace ASP.MongoDb.API.Controllers
             )
         {
             _hubContext = hubContext ?? throw new ArgumentNullException(nameof(hubContext));
-            _taskCreationService = taskCreationService ?? throw new ArgumentNullException(nameof(taskCreationService));
+            _taskTransactionsService = taskTransactionsService ?? throw new ArgumentNullException(nameof(taskTransactionsService));
             _userRepository = userRepository ?? throw new ArgumentNullException(nameof(userRepository));
             _tasksRepository = tasksRepository ?? throw new ArgumentNullException(nameof(tasksRepository));
             _redisExample = redisExample ?? throw new ArgumentNullException(nameof(redisExample));
@@ -438,8 +438,7 @@ namespace ASP.MongoDb.API.Controllers
                     return Unauthorized("არა ავტორიზირებული მოთხოვნა ");
                 }
 
-                taskById.status = true;
-                taskById.timeSpan = DateTime.UtcNow;
+               
 
                 var lawyerUser = await _userRepository.GetByIdAsync(taskById.lawyerId);
                 if(lawyerUser == null)
@@ -447,8 +446,7 @@ namespace ASP.MongoDb.API.Controllers
                     await _logger.WriteLogAsync("ERROR", $"მომხმარებელი ვერ მოიძებნა ბაზაში", "recoverTask");
                     return BadRequest("მონაცემთა ბაზაში ვერ მოიძებნა მომხმარებელი");
                 }
-                lawyerUser.amountOfFinishedTasks -= 1;
-                lawyerUser.amountOfOnGoingTasks += 1;
+       
 
                
 
@@ -457,8 +455,7 @@ namespace ASP.MongoDb.API.Controllers
                 if (first != null && first.id != null)
                 {
 
-                    first.amountOfOnGoingAll += 1;
-                    first.amountOfOnFinishedAll -= 1;
+                    
                     if (taskById.statusIdentifier == "მოგებული")
                     {
                         var ratingString = lawyerUser.rating; // "5.0
@@ -484,9 +481,6 @@ namespace ASP.MongoDb.API.Controllers
                         }
 
 
-                        lawyerUser.winTasks -= 1;
-
-                        first.amountOfFWonAll -= 1;
                     }
                     else 
 
@@ -513,44 +507,14 @@ namespace ASP.MongoDb.API.Controllers
 
 
 
-                        lawyerUser.loseTasks -= 1;
-                        first.amountOfLoseAll -= 1;
+                      
                     }
 
                     await _logger.WriteLogAsync("SUCCESS", $"რუკაში წარმატებით დაუბრუნდა ძველ მონაცემებს რაც იყო საქმის აღდგენამდე", "recoverTask");
 
-                    if (taskById.region != null)
-                    {
-                        var regionInfo = first.datasOfRegions?.FirstOrDefault(r => r.region == taskById.region);
+                  
 
-                        if (regionInfo != null)
-                        {
-
-                            regionInfo.onGoingTasks += 1;
-                            regionInfo.finishedTasks -= 1;
-                            if (taskById.statusIdentifier == "მოგებული")
-
-                            {
-                                regionInfo.win -= 1;
-                            }
-                            else
-                            {
-                                regionInfo.lose -= 1;
-                            }
-                            await _logger.WriteLogAsync("SUCCESS", $"{regionInfo.region}-ს ინფორმაცია რუკაში განახლდა წარმატებით", "recoverTask");
-                        }
-                        else
-                        {
-                            await _logger.WriteLogAsync("ERROR", $"regionInfo არის null, ამიტომ ვერ განახლდა რუკის მონაცემები", "recoverTask");
-
-                        }
-                    }
-                    else
-                    {
-                        await _logger.WriteLogAsync("ERROR", $"request.FirstArgument.addNew არის null, შესაბამისად ვერ მივიღეთ რეგიონი რათა ამ რეგიონის მიმდინარე საქმეები გაზრდილიყო", "recoverTask");
-
-                    }
-                    await _georgianMapRepository.UpdateAsync(first.id, first);
+                    await _taskTransactionsService.RecoverTaskWithTransactionAsync(taskById, lawyerUser, taskById.region);
                 }
                 else
                 {
@@ -558,9 +522,6 @@ namespace ASP.MongoDb.API.Controllers
 
                 }
 
-                taskById.statusIdentifier = "აღდგენილი";
-                await _userRepository.UpdateAsync(taskById.lawyerId, lawyerUser);
-                await _tasksRepository.UpdateAsync(overtaskRequest.taskId, taskById);
 
                 await _logger.WriteLogAsync("SUCCESS", $"Task {taskId} წარმატებით აღდგა იუზერის {userId} მიერ", "recoverTask");
 
@@ -676,7 +637,7 @@ namespace ASP.MongoDb.API.Controllers
                     return BadRequest("საქმის რეგიონი აუცილებელია");
                 }
 
-                await _taskCreationService.CreateTaskWithTransactionAsync(
+                await _taskTransactionsService.CreateTaskWithTransactionAsync(
                     wholeData,
                     receiverUser.id,
                     wholeData.region

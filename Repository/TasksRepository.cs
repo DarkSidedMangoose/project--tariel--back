@@ -9,7 +9,7 @@ namespace ASP.MongoDb.API.Repository
     public interface ITasksRepository : IRepository<Tasks>
     {
         Task CreateTaskAsync(IClientSessionHandle session, Tasks task);
-        Task<bool> UpdateTaskStatusAsync(IClientSession session, Tasks task);
+        Task<bool> UpdateTaskStatusAsync(IClientSessionHandle session, Tasks task);
 
         Task<TaskFieldResult<List<Tasks.TaskLogEntry>>> GetTaskLogsAsync(string id);
 
@@ -34,7 +34,7 @@ namespace ASP.MongoDb.API.Repository
             );
         }
 
-        public async Task<bool> UpdateTaskStatusAsync(IClientSession session, Tasks task)
+        public async Task<bool> UpdateTaskStatusAsync(IClientSessionHandle session, Tasks task)
         {
             var filter = Builders<Tasks>.Filter.Eq(
                 x => x.id,
@@ -52,9 +52,11 @@ namespace ASP.MongoDb.API.Repository
 
 
             var result = await _collection.UpdateOneAsync(
-             filter,
-             update
-         );
+                    session,
+                    filter,
+                    update
+                );
+
             return result.MatchedCount > 0;
 
         }

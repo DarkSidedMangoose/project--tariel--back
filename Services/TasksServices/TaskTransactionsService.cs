@@ -1,5 +1,6 @@
 ﻿using ASP.MongoDb.API.Entities;
 using ASP.MongoDb.API.Repository;
+using DocumentFormat.OpenXml.Bibliography;
 using MongoDB.Driver;
 
 
@@ -83,27 +84,88 @@ namespace ASP.MongoDb.API.Services.TasksServices
             }
         }
 
-        //public async Task RecoverTaskWithTransactionAsync(
-        //    Task task,
-        //    string recievedUserId,
-        //    string region
-        //    )
-        //{
-        //    using var session = await _mongoClient.StartSessionAsync();
-        //    session.StartTransaction();
+        public async Task RecoverTaskWithTransactionAsync(
+            Tasks task,
+            Users User,
+            string region
+            )
+        {
+            using var session = await _mongoClient.StartSessionAsync();
+            session.StartTransaction();
 
-        //    try
-        //    {
-        //        // 1. მომხმარებლის სტატისტიკის განახლება
-        //        var userUpdated = await _userRepository.DecrementOnGoingTaskAsync(session, recievedUserId);
-        //        if (!userUpdated)
-        //        {
-        //            throw new InvalidOperationException(
-        //                "მომხმარებლის სტატისტიკა ვერ განახლდა"
-        //            );
-        //        }
 
-        //    }
-        //}
+
+
+            var userData = new UpdateUserWhenRecoverTaskAsyncDto()
+            {
+                id = User.id,
+                isLoosed = task.statusIdentifier == "წაგებული" ? true : false,
+                rating = User.rating ?? "5.0",
+                amountOfFinishedTasks = User.amountOfFinishedTasks ?? 0,
+                amountOfOnGoingTasks = User.amountOfOnGoingTasks ?? 0
+            };
+
+
+            var GeoMap = new UpdateMapStatisticsOnRecoverAsyncDto()
+            {
+                isLoose = task.statusIdentifier == "წაგებული" ? true : false,
+                region = region
+            };
+            try
+            {
+                // 1. მომხმარებლის სტატისტიკის განახლება
+                var userUpdated =
+                    await _userRepository.UpdateUserWhenRecoverTaskAsync(
+                        session,
+                        userData
+                    );
+
+                if (!userUpdated)
+                {
+                    throw new InvalidOperationException(
+                        "მომხმარებლის სტატისტიკა ვერ განახლდა"
+                    );
+                }
+
+                // 2. ახალი საქმის აღდგენა
+                var taskUpdate = await _tasksRepository.UpdateTaskStatusAsync(
+                    session,
+                    task
+                );
+
+                if(!taskUpdate)
+                {
+                    throw new InvalidOperationException(
+                       "საქმე ვერ აღდგა და ინფორმაცია ვერ განახლდა"
+                   );
+                }
+
+                // 3. რუკის სტატისტიკის განახლება
+                var mapUpdated =
+                    await _georgianMapRepository.UpdateMapStatisticsOnRecoverAsync(
+                        session,
+                        GeoMap
+                    );
+
+                if (!mapUpdated)
+                {
+                    throw new InvalidOperationException(
+                        "რუკის სტატისტიკა ვერ განახლდა"
+                    );
+                }
+
+                // სამივე ოპერაციის დადასტურება
+                await session.CommitTransactionAsync();
+            }
+            catch
+            {
+                if (session.IsInTransaction)
+                {
+                    await session.AbortTransactionAsync();
+                }
+
+                throw;
+            }
+        }
     }
 }
