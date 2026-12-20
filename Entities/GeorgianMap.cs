@@ -29,5 +29,12 @@ namespace ASP.MongoDb.API.Entities
         public bool isLoose { get; set; }
     }
 
+    public class UpdateMapStatisticsOnEndTaskAsyncDto
+    {
+        public string region { get; set; }
+        public bool isLoose { get; set; }
+
+    }
+
 
 }

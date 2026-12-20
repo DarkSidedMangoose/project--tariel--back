@@ -4,6 +4,23 @@ using System.ComponentModel.DataAnnotations;
 
 namespace ASP.MongoDb.API.Entities
 {
+
+    public class UpdateUserWhenEndTaskAsyncDto
+    {
+        public string id { get; set; }
+        public bool isLoosed { get; set; }
+        public string rating { get; set; }
+
+        public int amountOfFinishedTasks { get; set; }
+        public int amountOfOnGoingTasks { get; set; }
+    }
+
+    public class EndTaskDto
+    {
+        public string taskId { get; set; }
+        public bool isLoose { get; set; }
+    }
+
     public class Tasks
     {
 

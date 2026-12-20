@@ -10,6 +10,7 @@ namespace ASP.MongoDb.API.Repository
     {
         Task<bool> IncrementOnGoingTasksAsync(IClientSessionHandle session,string userId);
         Task<bool> UpdateUserWhenRecoverTaskAsync(IClientSessionHandle session, UpdateUserWhenRecoverTaskAsyncDto userInfo);
+        Task<bool> UpdateUserWhenEndTaskAsync(IClientSessionHandle session, UpdateUserWhenEndTaskAsyncDto userInfo);
         Task<bool> DecrementOnGoingTaskAsync(IClientSessionHandle session,string userId);
         Task<Users?> GetByUsername(string Username);
 
@@ -72,7 +73,32 @@ namespace ASP.MongoDb.API.Repository
 
             return result.MatchedCount > 0;
         }
-        
+
+        public async Task<bool> UpdateUserWhenEndTaskAsync(IClientSessionHandle session, UpdateUserWhenEndTaskAsyncDto userInfo)
+        {
+            var filter = Builders<Users>.Filter.Eq(
+                x => x.id,
+                userInfo.id
+            );
+
+
+
+            var update = Builders<Users>.Update
+                .Set(x => x.rating, userInfo.rating)
+                .Inc(x => userInfo.isLoosed ? x.loseTasks : x.winTasks, 1)
+                .Inc(x => x.amountOfFinishedTasks, 1)
+                .Inc(x => x.amountOfOnGoingTasks, -1);
+
+
+            var result = await _collection.UpdateOneAsync(
+                session,
+                filter,
+                update
+            );
+
+            return result.MatchedCount > 0;
+        }
+
         public async Task<bool> DecrementOnGoingTaskAsync(IClientSessionHandle session, string userId)
         {
             var filter = Builders<Users>.Filter.And(

@@ -14,6 +14,8 @@ namespace ASP.MongoDb.API.Repository
                 string region
             );
         Task<bool> UpdateMapStatisticsOnRecoverAsync(IClientSessionHandle session, UpdateMapStatisticsOnRecoverAsyncDto region);
+
+        Task<bool> UpdateMapStatisticsOnEndTaskAsync(IClientSessionHandle session, UpdateMapStatisticsOnEndTaskAsyncDto region);
     }
     public class GeorgianMapRepository : Repository<GeorgianMap>, IGeorgianMapRepository
     {
@@ -96,6 +98,42 @@ namespace ASP.MongoDb.API.Repository
 
             return result.MatchedCount > 0;
 
+        }
+
+        public async Task<bool> UpdateMapStatisticsOnEndTaskAsync(IClientSessionHandle session, UpdateMapStatisticsOnEndTaskAsyncDto region)
+        {
+            // ვპოულობთ რუკას, რომელსაც შესაბამისი რეგიონი აქვს
+            var filter = Builders<GeorgianMap>.Filter
+                .Eq("datasOfRegions.region", region.region);
+
+            var update = Builders<GeorgianMap>.Update
+                .Inc(x => x.amountOfOnGoingAll, -1)
+                .Inc(x => x.amountOfOnFinishedAll, +1)
+                .Inc(x => region.isLoose ? x.amountOfLoseAll : x.amountOfFWonAll, 1)
+                .Inc(region.isLoose ? "datasOfRegions.$[selectedRegion].lose" : "datasOfRegions.$[selectedRegion].win", 1)
+                .Inc("datasOfRegions.$[selectedRegion].onGoingTasks", -1)
+                .Inc("datasOfRegions.$[selectedRegion].finishedTasks", +1);
+
+            var options = new UpdateOptions
+            {
+                ArrayFilters = new[]
+               {
+                    new BsonDocumentArrayFilterDefinition<BsonDocument>(
+                        new BsonDocument(
+                            "selectedRegion.region",
+                            region.region
+                        )
+                    )
+                }
+            };
+            var result = await _collection.UpdateOneAsync(
+                session,
+                filter,
+                update,
+                options
+            );
+
+            return result.MatchedCount > 0;
         }
     }
 }

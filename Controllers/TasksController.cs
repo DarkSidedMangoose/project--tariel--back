@@ -31,7 +31,6 @@ namespace ASP.MongoDb.API.Controllers
         private readonly RedisExample _redisExample;
         private readonly IFileService _fileService;
         private readonly FileLogger _logger;
-        private readonly IGeorgianMapRepository _georgianMapRepository;
 
 
        
@@ -42,8 +41,7 @@ namespace ASP.MongoDb.API.Controllers
             IHubContext<NotificationHub> hubContext,
             RedisExample redisExample,
             IFileService fileService,
-            IConfiguration configuration,
-            IGeorgianMapRepository georgianMapRepository
+            IConfiguration configuration
             )
         {
             _hubContext = hubContext ?? throw new ArgumentNullException(nameof(hubContext));
@@ -52,9 +50,7 @@ namespace ASP.MongoDb.API.Controllers
             _tasksRepository = tasksRepository ?? throw new ArgumentNullException(nameof(tasksRepository));
             _redisExample = redisExample ?? throw new ArgumentNullException(nameof(redisExample));
             _fileService = fileService ?? throw new ArgumentNullException(nameof(fileService));
-            _fileService = fileService ?? throw new ArgumentNullException(nameof(fileService));
             _logger = new FileLogger(configuration, "TasksAPI") ?? throw new ArgumentNullException(nameof(configuration));
-            _georgianMapRepository = georgianMapRepository;
         }
 
         [HttpGet("finished")]
@@ -208,8 +204,7 @@ namespace ASP.MongoDb.API.Controllers
 
             try
             {
-                var georgiaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Georgian Standard Time");
-                var georgiaTime = TimeZoneInfo.ConvertTime(DateTime.Now, georgiaTimeZone);
+               
 
                 var taskId = overtaskRequest.taskId;
                 if (string.IsNullOrEmpty(taskId))
@@ -272,20 +267,15 @@ namespace ASP.MongoDb.API.Controllers
                     // გადააქციე double‑ად
                     if (ratingString != "5.0")
                     {
-
                         if (double.TryParse(ratingString, out double ratingValue))
                         {
-                       
-
                             ratingValue += 0.1;
-
-                            // ისევ string‑ად, ორი ათწილადი
-                            string formatted = ratingValue.ToString("F1");
-                            lawyerUser.rating = formatted;
+                            lawyerUser.rating = ratingValue.ToString("F1");
                         }
                     }
-                    lawyerUser.winTasks += 1;
-                }else if(overtaskRequest.result == "წავაგეთ")
+
+                }
+                else if(overtaskRequest.result == "წავაგეთ")
                 {
                     var ratingString = lawyerUser.rating; // "5.0
 
@@ -294,78 +284,32 @@ namespace ASP.MongoDb.API.Controllers
 
 
                         ratingValue -= 0.1;
+                        lawyerUser.rating = ratingValue.ToString("F1");
 
-                        // ისევ string‑ად, ორი ათწილადი
-                        string formatted = ratingValue.ToString("F1");
-                        lawyerUser.rating = formatted;
                     }
-                    lawyerUser.loseTasks += 1;
-                }
-                lawyerUser.amountOfOnGoingTasks -= 1;
-                lawyerUser.amountOfFinishedTasks += 1;
-                await _userRepository.UpdateAsync(taskById.lawyerId, lawyerUser);
 
-                taskById.status = false;
-                taskById.timeSpan = DateTime.UtcNow;
-                taskById.statusIdentifier = overtaskRequest.result == "მოვიგეთ" ? "მოგებული" : overtaskRequest.result == "წავაგეთ" ? "წაგებული" : overtaskRequest.result;
-                await _tasksRepository.UpdateAsync(overtaskRequest.taskId, taskById);
+                }
+
+                if (string.IsNullOrWhiteSpace(taskById.region))
+                {
+                    await _logger.WriteLogAsync(
+                        "ERROR",
+                        $"Task {taskId}-ს რეგიონი არ აქვს მითითებული",
+                        "endTask"
+                    );
+
+                    return BadRequest("საქმის რეგიონი მითითებული არ არის");
+                }
+
+                await _taskTransactionsService.EndTaskWithTransactionAsync(
+                    taskById,
+                    lawyerUser,
+                    overtaskRequest.result,
+                    taskById.region
+                );
 
                 await _logger.WriteLogAsync("SUCCESS", $"Task {taskId} წარმატებით დასრულდა იუზერის {userId} მიერ", "endTask");
 
-                var GeorgianMapState = await _georgianMapRepository.GetAllAsync();
-                var first = GeorgianMapState.FirstOrDefault();
-                if (first != null && first.id != null)
-                {
-
-                    first.amountOfOnGoingAll -= 1;
-                    first.amountOfOnFinishedAll += 1;
-                    if (overtaskRequest.result == "მოვიგეთ")
-                    {
-                        first.amountOfFWonAll += 1;
-                    }else
-                    
-                    {
-                        first.amountOfLoseAll += 1;
-                    }
-
-                    await _logger.WriteLogAsync("SUCCESS", $"დასრულებული საქმეები წარმატებით განახლდა", "addNewTask");
-
-                    if (taskById.region!= null)
-                    {
-                        var regionInfo = first.datasOfRegions?.FirstOrDefault(r => r.region == taskById.region);
-
-                        if (regionInfo != null)
-                        {
-
-                            regionInfo.onGoingTasks -= 1;
-                            regionInfo.finishedTasks += 1;
-                            if(overtaskRequest.result == "მოვიგეთ")
-                            {
-                                regionInfo.win += 1;
-                            }else
-                            {
-                                regionInfo.lose += 1;
-                            }
-                            await _logger.WriteLogAsync("SUCCESS", $"{regionInfo.region}-ს ინფორმაცია რუკაში განახლდა წარმატებით", "endTask");
-                        }
-                        else
-                        {
-                            await _logger.WriteLogAsync("ERROR", $"regionInfo არის null, ამიტომ ვერ განახლდა რუკის მონაცემები", "endTask");
-
-                        }
-                    }
-                    else
-                    {
-                        await _logger.WriteLogAsync("ERROR", $"request.FirstArgument.addNew არის null, შესაბამისად ვერ მივიღეთ რეგიონი რათა ამ რეგიონის მიმდინარე საქმეები გაზრდილიყო", "endTask");
-
-                    }
-                    await _georgianMapRepository.UpdateAsync(first.id, first);
-                }
-                else
-                {
-                    await _logger.WriteLogAsync("ERROR", $"first != null ან first.id != null გამოასწორე", "endTask");
-
-                }
 
                 return Ok("დავალება წარმატებით გადავიდა დასრულებული საქმეების რეესტრში");
             }
@@ -375,6 +319,7 @@ namespace ASP.MongoDb.API.Controllers
                 return StatusCode(500, $"სერვერის პრობლემა: {ex.Message}");
             }
         }
+                //taskById.statusIdentifier = overtaskRequest.result == "მოვიგეთ" ? "მოგებული" : overtaskRequest.result == "წავაგეთ" ? "წაგებული" : overtaskRequest.result;
 
         /// საქმის აღდგენა
         [HttpPut("recoverTask")]
@@ -390,9 +335,7 @@ namespace ASP.MongoDb.API.Controllers
 
             try
             {
-                var georgiaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Georgian Standard Time");
-                var georgiaTime = TimeZoneInfo.ConvertTime(DateTime.Now, georgiaTimeZone);
-
+                
                 var taskId = overtaskRequest.taskId;
                 if (string.IsNullOrEmpty(taskId))
                 {
@@ -446,42 +389,43 @@ namespace ASP.MongoDb.API.Controllers
                     await _logger.WriteLogAsync("ERROR", $"მომხმარებელი ვერ მოიძებნა ბაზაში", "recoverTask");
                     return BadRequest("მონაცემთა ბაზაში ვერ მოიძებნა მომხმარებელი");
                 }
-       
 
-               
 
-                var GeorgianMapState = await _georgianMapRepository.GetAllAsync();
-                var first = GeorgianMapState.FirstOrDefault();
-                if (first != null && first.id != null)
+
+                if (string.IsNullOrWhiteSpace(taskById.region))
                 {
+                    await _logger.WriteLogAsync(
+                        "ERROR",
+                        $"Task {taskId}-ს რეგიონი არ აქვს მითითებული",
+                        "recoverTask"
+                    );
 
-                    
-                    if (taskById.statusIdentifier == "მოგებული")
+                    return BadRequest("საქმის რეგიონი მითითებული არ არის");
+                }
+
+
+
+                if (taskById.statusIdentifier == "მოგებული")
                     {
                         var ratingString = lawyerUser.rating; // "5.0
 
-                        // გადააქციე double‑ად
-                        if (ratingString == "5.0")
-                        {
+                    // გადააქციე double‑ად
+                    if (double.TryParse(
+ratingString,
+NumberStyles.Float,
+CultureInfo.InvariantCulture,
+out double ratingValue))
+                    {
+                        ratingValue = Math.Max(0.0, ratingValue - 0.1);
 
-                            
-                        }else if (ratingString != "5.0") 
-                        {
-
-                            if (double.TryParse(ratingString, out double ratingValue))
-                            {
-
-
-                                ratingValue -= 0.1;
-
-                                // ისევ string‑ად, ორი ათწილადი
-                                string formatted = ratingValue.ToString("F1");
-                                lawyerUser.rating = formatted;
-                            }
-                        }
-
-
+                        lawyerUser.rating = ratingValue.ToString(
+                            "F1",
+                            CultureInfo.InvariantCulture
+                        );
                     }
+
+
+                }
                     else 
 
                     {
@@ -500,28 +444,20 @@ namespace ASP.MongoDb.API.Controllers
                                 ratingValue = 5.0;
                             }
 
-                                // ისევ string‑ად, ორი ათწილადი
-                                string formatted = ratingValue.ToString("F1");
-                                lawyerUser.rating = formatted;
-                            }
+                        // ისევ string‑ად, ორი ათწილადი
+                        lawyerUser.rating = ratingValue.ToString("F1");
+                    }
 
 
 
                       
                     }
 
-                    await _logger.WriteLogAsync("SUCCESS", $"რუკაში წარმატებით დაუბრუნდა ძველ მონაცემებს რაც იყო საქმის აღდგენამდე", "recoverTask");
 
                   
 
                     await _taskTransactionsService.RecoverTaskWithTransactionAsync(taskById, lawyerUser, taskById.region);
-                }
-                else
-                {
-                    await _logger.WriteLogAsync("ERROR", $"first != null ან first.id != null გამოასწორე", "recoverTask");
-
-                }
-
+             
 
                 await _logger.WriteLogAsync("SUCCESS", $"Task {taskId} წარმატებით აღდგა იუზერის {userId} მიერ", "recoverTask");
 
@@ -549,11 +485,9 @@ namespace ASP.MongoDb.API.Controllers
 
             try
             {
-                var georgiaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Georgian Standard Time");
-                var georgiaTime = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, georgiaTimeZone);
+                var georgiaTime = GetGeorgiaTime();
 
                 var task = request.FirstArgument;
-                var userLevel = $"level{request.SecondArgument.level}";
                 if (request.SecondArgument.id == null ) {
                      await _logger.WriteLogAsync("ERROR", $"ახალი დავალების დამატების დროს მიღებული SecondArgument.id არის null", "addNewTask");
                     return BadRequest("ახალი დავალების დამატების დროს მიღებული SecondArgument.id  არის null");
@@ -568,11 +502,7 @@ namespace ASP.MongoDb.API.Controllers
 
                 var receiverUser = await _userRepository.GetByIdAsync(request.thirdArgument);
 
-                if (user == null)
-                {
-                    await _logger.WriteLogAsync("ERROR", $"ახალი დავალების დამატების დროს ვერ მოიძებნა ავტორი UserId: {request.SecondArgument.id}", "addNewTask");
-                    return Unauthorized("ახალი დავალების დამატების დროს ვერ მოიძებნა დავალების დამმატებელი");
-                }
+              
 
                 if (receiverUser == null)
                 {
@@ -600,7 +530,6 @@ namespace ASP.MongoDb.API.Controllers
                 }
                
 
-                Console.WriteLine($"{task.addNew.region}");
                 var wholeData = new Tasks
                 {
                     workingCode = task.addNew.workingCode,
@@ -719,6 +648,17 @@ namespace ASP.MongoDb.API.Controllers
         {
             await _logger.WriteLogAsync("INFO", "ფაილის ატვირთვის მოთხოვნა დაიწყო", "upload");
 
+            // User Info
+            var userId = await getUserIdViaSessionToken();
+            if (string.IsNullOrEmpty(userId))
+                return Unauthorized("მომხმარებლის იდენტიფიკაცია ვერ მოხერხდა.");
+
+            var userInfo = await _userRepository.GetByIdAsync(userId);
+            if (userInfo == null)
+                return Unauthorized("მომხმარებელი ვერ მოიძებნა.");
+
+
+
             if (file == null || file.Length == 0 || string.IsNullOrEmpty(id))
             {
                 await _logger.WriteLogAsync("ERROR", "არასწორი Request: file ან id ცარიელია", "upload");
@@ -770,9 +710,14 @@ namespace ASP.MongoDb.API.Controllers
                 _ => $"{Math.Round(file.Length / 1024.0, 2)} KB"
             };
 
-            var georgiaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Georgian Standard Time");
-            var georgiaTime = TimeZoneInfo.ConvertTime(DateTime.Now, georgiaTimeZone);
-            var georgiaDateString = georgiaTime.ToString("dd MMMM yyyy", new CultureInfo("ka-GE"));
+            var georgiaTime = GetGeorgiaTime();
+
+            var georgiaDateString = georgiaTime.ToString(
+                "dd MMMM yyyy",
+                CultureInfo.GetCultureInfo("ka-GE")
+            );
+
+            
 
             var attachmentData = new TaskAttachedData
             {
@@ -790,15 +735,7 @@ namespace ASP.MongoDb.API.Controllers
             currentTask.taskAttachedData ??= new List<TaskAttachedData>();
             currentTask.taskAttachedData.Add(attachmentData);
 
-            // User Info
-            var userId = await getUserIdViaSessionToken();
-            if (string.IsNullOrEmpty(userId))
-                return Unauthorized("მომხმარებლის იდენტიფიკაცია ვერ მოხერხდა.");
-
-            var userInfo = await _userRepository.GetByIdAsync(userId);
-            if (userInfo == null)
-                return Unauthorized("მომხმარებელი ვერ მოიძებნა.");
-
+            
             // Logs
             currentTask.dataLogs ??= new List<Tasks.TaskLogEntry>();
             currentTask.dataLogs.Add(new Tasks.TaskLogEntry
@@ -814,7 +751,39 @@ namespace ASP.MongoDb.API.Controllers
                 imgUrl = userInfo.imgUrl
             });
 
-            await _tasksRepository.UpdateAsync(id, currentTask);
+            try
+            {
+                await _tasksRepository.UpdateAsync(id, currentTask);
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    if (System.IO.File.Exists(filePath))
+                    {
+                        System.IO.File.Delete(filePath);
+                    }
+
+                    await _logger.WriteLogAsync(
+                        "ERROR",
+                        $"MongoDB Update ჩავარდა. ატვირთული ფაილი წაიშალა: {filePath}. შეცდომა: {ex.Message}",
+                        "upload"
+                    );
+                }
+                catch (Exception rollbackEx)
+                {
+                    await _logger.WriteLogAsync(
+                        "ERROR",
+                        $"Rollback ვერ შესრულდა. ფაილი: {filePath}. შეცდომა: {rollbackEx.Message}",
+                        "upload"
+                    );
+                }
+
+                return StatusCode(
+                    500,
+                    "ფაილის მონაცემების შენახვა ვერ მოხერხდა"
+                );
+            }
 
             await _logger.WriteLogAsync("SUCCESS", $"Task {id}-ში წარმატებით აიტვირთა ფაილი: {file.FileName} | User: {userId}", "upload");
 
@@ -834,6 +803,16 @@ namespace ASP.MongoDb.API.Controllers
         {
             if (string.IsNullOrWhiteSpace(url))
                 return BadRequest("URL პარამეტრი აუცილებელია.");
+
+            // User Info
+            var userId = await getUserIdViaSessionToken();
+            if (string.IsNullOrEmpty(userId))
+                return Unauthorized("მომხმარებლის იდენტიფიკაცია ვერ მოხერხდა.");
+
+            var userInfo = await _userRepository.GetByIdAsync(userId);
+            if (userInfo == null)
+                return Unauthorized("მომხმარებელი ვერ მოიძებნა.");
+
 
             var filePath = _fileService.GetFullFilePath(url);
 
@@ -886,6 +865,21 @@ namespace ASP.MongoDb.API.Controllers
         {
             await _logger.WriteLogAsync("INFO", "მოთხოვნა დაიწყო", "removeDocumentFromTask");
 
+            var userId = await getUserIdViaSessionToken();
+            if (string.IsNullOrEmpty(userId))
+            {
+                await _logger.WriteLogAsync("ERROR", $"დოკუმენტის წაშლის დროს ვერ მოიძებნა UserId სესიის ტოკენიდან", "removeDocumentFromTask");
+                return Unauthorized($"დოკუმენტის წაშლის დროს ვერ მოიძებნა UserId სესიის ტოკენიდან");
+            }
+
+            var userInfo = await _userRepository.GetByIdAsync(userId);
+            if (userInfo == null)
+            {
+                await _logger.WriteLogAsync("ERROR", $"დოკუმენტის წაშლის დროს ვერ მოიძებნა UserInfo UserId: {userId}", "removeDocumentFromTask");
+                return Unauthorized($"დოკუმენტის წაშლის დროს ვერ მოიძებნა UserInfo UserId: {userId}");
+            }
+
+
             if (string.IsNullOrEmpty(taskId))
             {
                 await _logger.WriteLogAsync("ERROR", $"დოკუმენტის წაშლის დროს მიღებული taskId არის null ან ცარიელი", "removeDocumentFromTask");
@@ -921,22 +915,10 @@ namespace ASP.MongoDb.API.Controllers
             bool fileDeleted = _fileService.DeleteFile(attachmentToDelete.url);
             task.taskAttachedData.RemoveAt(number);
 
-            var userId = await getUserIdViaSessionToken();
-            if (string.IsNullOrEmpty(userId))
-            {
-                await _logger.WriteLogAsync("ERROR", $"დოკუმენტის წაშლის დროს ვერ მოიძებნა UserId სესიის ტოკენიდან", "removeDocumentFromTask");
-                return Unauthorized($"დოკუმენტის წაშლის დროს ვერ მოიძებნა UserId სესიის ტოკენიდან");
-            }
+            
 
-            var userInfo = await _userRepository.GetByIdAsync(userId);
-            if (userInfo == null)
-            {
-                await _logger.WriteLogAsync("ERROR", $"დოკუმენტის წაშლის დროს ვერ მოიძებნა UserInfo UserId: {userId}", "removeDocumentFromTask");
-                return Unauthorized($"დოკუმენტის წაშლის დროს ვერ მოიძებნა UserInfo UserId: {userId}");
-            }
 
-            var georgiaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Georgian Standard Time");
-            var georgiaTime = TimeZoneInfo.ConvertTime(DateTime.Now, georgiaTimeZone);
+            var georgiaTime = GetGeorgiaTime();
 
             task.dataLogs ??= new List<Tasks.TaskLogEntry>();
             task.dataLogs.Add(new Tasks.TaskLogEntry
@@ -1198,6 +1180,17 @@ namespace ASP.MongoDb.API.Controllers
             }
         }
 
+
+        private static readonly TimeZoneInfo GeorgiaTimeZone =
+    TimeZoneInfo.FindSystemTimeZoneById("Asia/Tbilisi");
+
+        private static DateTime GetGeorgiaTime()
+        {
+            return TimeZoneInfo.ConvertTimeFromUtc(
+                DateTime.UtcNow,
+                GeorgiaTimeZone
+            );
+        }
 
         public static class TokenHelper
         {

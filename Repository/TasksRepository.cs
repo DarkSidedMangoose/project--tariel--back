@@ -5,11 +5,14 @@ using MongoDB.Driver;
 using MongoDB.Driver.Core.Connections;
 
 namespace ASP.MongoDb.API.Repository
-{
+{ 
+
+
     public interface ITasksRepository : IRepository<Tasks>
     {
         Task CreateTaskAsync(IClientSessionHandle session, Tasks task);
-        Task<bool> UpdateTaskStatusAsync(IClientSessionHandle session, Tasks task);
+        Task<bool> UpdateTaskStatusRecoverAsync(IClientSessionHandle session, string taskId);
+        Task<bool> UpdateTaskStatusEndTaskAsync(IClientSessionHandle session, EndTaskDto task);
 
         Task<TaskFieldResult<List<Tasks.TaskLogEntry>>> GetTaskLogsAsync(string id);
 
@@ -34,14 +37,15 @@ namespace ASP.MongoDb.API.Repository
             );
         }
 
-        public async Task<bool> UpdateTaskStatusAsync(IClientSessionHandle session, Tasks task)
+        public async Task<bool> UpdateTaskStatusRecoverAsync(IClientSessionHandle session, string taskId)
         {
-            var filter = Builders<Tasks>.Filter.Eq(
-                x => x.id,
-                task.id
-            );
-
            
+            var filter = Builders<Tasks>.Filter.And(
+               Builders<Tasks>.Filter.Eq(x => x.id, taskId),
+               Builders<Tasks>.Filter.Eq(x => x.status, true)
+           );
+
+
 
 
             var update = Builders<Tasks>.Update
@@ -60,7 +64,33 @@ namespace ASP.MongoDb.API.Repository
             return result.MatchedCount > 0;
 
         }
-        
+
+        public async Task<bool> UpdateTaskStatusEndTaskAsync(
+     IClientSessionHandle session,
+     EndTaskDto taskInfo)
+        {
+            var filter = Builders<Tasks>.Filter.And(
+                Builders<Tasks>.Filter.Eq(x => x.id, taskInfo.taskId),
+                Builders<Tasks>.Filter.Eq(x => x.status, true)
+            );
+
+            var update = Builders<Tasks>.Update
+                .Set(x => x.status, false)
+                .Set(x => x.timeSpan, DateTime.UtcNow)
+                .Set(
+                    x => x.statusIdentifier,
+                    taskInfo.isLoose ? "წაგებული" : "მოგებული"
+                );
+
+            var result = await _collection.UpdateOneAsync(
+                session,
+                filter,
+                update
+            );
+
+            return result.MatchedCount > 0;
+        }
+
         public async Task<TaskFieldResult<List<Tasks.TaskLogEntry>>>
      GetTaskLogsAsync(string id)
         {
