@@ -11,7 +11,6 @@ namespace ASP.MongoDb.API.Entities
         [BsonRepresentation(MongoDB.Bson.BsonType.ObjectId)]
 
         public string? id { get; set; }
-
         [Required(ErrorMessage = "მომხმარებლის სახელი აუცილებელია")]
         [StringLength(20, MinimumLength = 8, ErrorMessage = "მომხმარებლის სახელი უნდა იყოს მინიმუმ 8 და მაქსიმუმ 20 ასო")]
         [RegularExpression(@"^[\u10A0-\u10FF\s]+$", ErrorMessage = "მხოლოდ ქართული ასოები და გამოტოვება დაშვებულია")]

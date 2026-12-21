@@ -118,6 +118,21 @@ namespace ASP.MongoDb.API.Controllers
 
                 await _userRepository.UpdateAsync(user.id, user);
 
+                // ყველა აქტიური SignalR კავშირის მიღება
+                var connectionIds =
+                    await _redisExample.GetUserConnectionIdsAsync(info.userId);
+
+                // Redis-ში ყველა აქტიური სესიის გაუქმება
+                var revokedCount =
+                    await _redisExample.RevokeAllUserSessionsAsync(info.userId);
+
+                // ყველა მოწყობილობაზე ForceLogout
+                foreach (var connectionId in connectionIds)
+                {
+                    await _hubContext.Clients
+                        .Client(connectionId)
+                        .SendAsync("ForceLogout");
+                }
 
                 var session = await _redisExample.GetSessionByToken(info.sessionId);
 

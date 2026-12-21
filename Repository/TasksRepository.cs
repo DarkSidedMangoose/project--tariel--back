@@ -42,7 +42,7 @@ namespace ASP.MongoDb.API.Repository
            
             var filter = Builders<Tasks>.Filter.And(
                Builders<Tasks>.Filter.Eq(x => x.id, taskId),
-               Builders<Tasks>.Filter.Eq(x => x.status, true)
+               Builders<Tasks>.Filter.Eq(x => x.status, false)
            );
 
 

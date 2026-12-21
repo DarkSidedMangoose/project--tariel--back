@@ -1,8 +1,11 @@
 ﻿using ASP.MongoDb.API.Entities;
 using ASP.MongoDb.API.Repository;
+using ASP.MongoDb.API.Security;
 using ASP.MongoDb.API.Security.Permissions;
 using ASP.MongoDb.API.Services;
+using ASP.MongoDb.API.SignalIR;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 
 using static ASP.MongoDb.API.Controllers.TasksController;
 
@@ -18,72 +21,23 @@ namespace ASP.MongoDb.API.Controllers
         private readonly IFileService _fileService;
         private readonly UserRoles _userRoles;
         private readonly FileLogger _logger;
+        private readonly IHubContext<NotificationHub> _hubContext;
 
 
-        public UsersController(IUserRepository userRepository, RedisExample redisExample, IFileService fileService, UserRoles userRoles, IConfiguration configuration)
+        public UsersController(IUserRepository userRepository, RedisExample redisExample, IFileService fileService, UserRoles userRoles, IConfiguration configuration, IHubContext<NotificationHub> hubContext)
         {
             _repository = userRepository;
             _redisExample = redisExample;
             _fileService = fileService;
             _userRoles = userRoles;
             _logger = new FileLogger(configuration, "UserAPI");
+            _hubContext = hubContext;
 
         }
 
-        [HttpGet]
-        public async Task<IActionResult> GetAllUser()
-        {
-            await _logger.WriteLogAsync("INFO", " მოთხოვნა დაიწყო", "GetAllUser");
+       
 
-            try
-            {
-                var users = await _repository.GetAllAsync();
-
-                if (users == null || !users.Any())
-                {
-                    await _logger.WriteLogAsync("ERROR", "მომხმარებლები ვერ მოიძებნა", "GetAllUser");
-                    return Ok(new List<Users>());
-                }
-
-                await _logger.WriteLogAsync("SUCCESS", $"მომხმარებლები წარმატებით წამოიღეს ({users.Count()} ჩანაწერი)", "GetAllUser");
-                return Ok(users);
-            }
-            catch (Exception ex)
-            {
-                await _logger.WriteLogAsync("ERROR", $"GetAllUser Exception: {ex.Message}", "GetAllUser");
-                return StatusCode(500, "სერვერის პრობლემა");
-            }
-        }
-
-        [HttpGet("{id}")]
-        public async Task<IActionResult> Get(string id)
-        {
-            await _logger.WriteLogAsync("INFO", "  მოთხოვნა დაიწყო", "GetUser");
-
-            if (string.IsNullOrEmpty(id))
-            {
-                await _logger.WriteLogAsync("ERROR", "Get User მოთხოვნის დროს id არის null ან ცარიელი", "GetUser");
-                return BadRequest("მომხმარებლის Id-არის null ან ცარიელი");
-            }
-
-            try
-            {
-                var user = await _repository.GetByIdAsync(id);
-                if (user == null)
-                {
-                    await _logger.WriteLogAsync("ERROR", $"User ვერ მოიძებნა Id: {id}", "GetUser");
-                    return NotFound("User not found");
-                }
-
-                await _logger.WriteLogAsync("SUCCESS", $"User წარმატებით მოიძებნა Id: {id}", "GetUser");
-                return Ok(user);
-            }
-            catch (Exception ex)
-            {
-                await _logger.WriteLogAsync("ERROR", $"User Exception: {ex.Message}", "GetUser");
-                return StatusCode(500, "სერვერის პრობლემა.");
-            }
-        }
+        
 
         [HttpGet("checkToken")]
         public async Task<IActionResult> CheckToken()
@@ -141,107 +95,245 @@ namespace ASP.MongoDb.API.Controllers
 
 
 
-
         [HttpPost("editUser")]
         public async Task<IActionResult> EditUserData([FromForm] Users user)
         {
-            await _logger.WriteLogAsync("INFO", " მოთხოვნა დაიწყო", "editUser");
-
+            await _logger.WriteLogAsync("INFO", "მოთხოვნა დაიწყო", "editUser");
 
             var (userId, permissionResult) = await CheckAdminPermission();
+
             if (permissionResult != null)
             {
-                await _logger.WriteLogAsync("ERROR", "  მოთხოვნის დროს მომხმარებელს არ აქვს ადმინის უფლება", "editUser");
+                await _logger.WriteLogAsync(
+                    "ERROR",
+                    "მომხმარებელს არ აქვს ადმინის უფლება",
+                    "editUser"
+                );
+
                 return permissionResult;
             }
 
             if (user == null)
             {
-                await _logger.WriteLogAsync("ERROR", "  მოთხოვნის დროს user არის null", "editUser");
-                return NotFound("მომხმარებლის მიერ მიღებული პარამეტრები არის null.");
+                await _logger.WriteLogAsync(
+                    "ERROR",
+                    "user არის null",
+                    "editUser"
+                );
+
+                return BadRequest("მომხმარებლის მონაცემები არ არის მოწოდებული");
             }
 
             if (string.IsNullOrEmpty(user.id))
             {
-                await _logger.WriteLogAsync("ERROR", "  მოთხოვნის დროს user.id არის null", "editUser");
-                return NotFound("მომხმარებლის Id ვერ მოიძებნა ბაზაზე.");
+                await _logger.WriteLogAsync(
+                    "ERROR",
+                    "user.id არის null",
+                    "editUser"
+                );
+
+                return BadRequest("მომხმარებლის ID არ არის მითითებული");
             }
 
-            var currentUser = await _repository.GetByIdAsync(user.id);
-            if (currentUser == null)
-            {
-                await _logger.WriteLogAsync("ERROR", $"  ვერ მოიძებნა UserId: {user.id}", "editUser");
-                return NotFound("მომხმარებელი ვერ მოიძებნა ბაზაზე.");
-            }
+            string? newFilePath = null;
+            string? oldImageUrl = null;
 
-            // Handle file upload
-            if (user.file != null && user.file.Length > 0 && user.file.ContentType.StartsWith("image"))
+            try
             {
-                string subFolder = "userImages";
-                var targetFolder = _fileService.GetTargetFolder(subFolder);
-                var uniqueFileName = $"{Guid.NewGuid()}{Path.GetExtension(user.file.FileName)}";
-                var filePath = Path.Combine(targetFolder, uniqueFileName);
+                var currentUser = await _repository.GetByIdAsync(user.id);
 
-                try
+                if (currentUser == null)
                 {
-                    if (!string.IsNullOrEmpty(currentUser.imgUrl))
-                        _fileService.DeleteFile(currentUser.imgUrl);
+                    await _logger.WriteLogAsync(
+                        "ERROR",
+                        $"ვერ მოიძებნა UserId: {user.id}",
+                        "editUser"
+                    );
 
-                    await using var stream = System.IO.File.Create(filePath);
-                    await user.file.CopyToAsync(stream);
-                       
-                    currentUser.imgUrl = Path.Combine(subFolder, uniqueFileName).Replace("\\", "/");
+                    return NotFound("მომხმარებელი ვერ მოიძებნა ბაზაზე");
                 }
-                catch (Exception ex)
+
+                // ძველი სურათის მისამართს ვინახავთ
+                oldImageUrl = currentUser.imgUrl;
+
+                // ახალი სურათის ატვირთვა მხოლოდ მაშინ,
+                // თუ React-იდან ახალი ფაილი მოვიდა
+                if (user.file != null)
                 {
-                    await _logger.WriteLogAsync("ERROR", $" ფაილის შენახვის დროს Exception: {ex.Message}", "editUser");
-                    return StatusCode(500, $"ფაილის შენახვის პრობლემა: {ex.Message}");
+                    if (!await ImageValidator.IsValidImage(user.file))
+                    {
+                        return BadRequest(
+                            "დაუშვებელი სურათი. ნებადართულია JPG, PNG და WEBP, მაქსიმუმ 5 MB."
+                        );
+                    }
+
+                    string subFolder = "userImages";
+
+                    var targetFolder = _fileService.GetTargetFolder(subFolder);
+
+                    Directory.CreateDirectory(targetFolder);
+
+                    var extension = Path.GetExtension(user.file.FileName)
+                        .ToLowerInvariant();
+
+                    var uniqueFileName = $"{Guid.NewGuid()}{extension}";
+
+                    newFilePath = Path.Combine(targetFolder, uniqueFileName);
+
+                    await using (var stream = System.IO.File.Create(newFilePath))
+                    {
+                        await user.file.CopyToAsync(stream);
+                    }
+
+                    currentUser.imgUrl = Path.Combine(
+                        subFolder,
+                        uniqueFileName
+                    ).Replace("\\", "/");
                 }
+
+                // მომხმარებლის დანარჩენი მონაცემების განახლება
+                currentUser.fullname = user.fullname;
+                currentUser.userId = user.userId;
+                currentUser.dateOfBirth = user.dateOfBirth;
+                currentUser.phone = user.phone;
+                currentUser.email = user.email;
+                currentUser.username = user.username;
+
+                // სტატუსის ცვლილება
+                if (user.status == "აქტიური")
+                {
+                    currentUser.status = "აქტიური";
+                    currentUser.isAdminBloked = false;
+                }
+                else if (user.status == "არა აქტიური")
+                {
+                    currentUser.status = "არა აქტიური";
+                    currentUser.isAdminBloked = true;
+                }
+
+                // პაროლის განახლება მხოლოდ ახალი პაროლის არსებობისას
+                if (!string.IsNullOrEmpty(user.passwordHash))
+                {
+                    currentUser.passwordHash =
+                        BCrypt.Net.BCrypt.HashPassword(user.passwordHash);
+                }
+
+                // MongoDB-ში მონაცემების განახლება
+                await _repository.UpdateAsync(user.id, currentUser);
+
+                if (currentUser.isAdminBloked == true)
+                {
+                    // ჯერ ვიღებთ მომხმარებლის აქტიურ SignalR კავშირებს
+                    var connectionIds =
+                        await _redisExample.GetUserConnectionIdsAsync(user.id);
+
+                    // შემდეგ ვაუქმებთ Redis სესიებს
+                    var revokedCount =
+                        await _redisExample.RevokeAllUserSessionsAsync(user.id);
+
+                    // ბოლოს ვუგზავნით გამოსვლის შეტყობინებას
+                    foreach (var connectionId in connectionIds)
+                    {
+                        Console.WriteLine(connectionId);
+                        await _hubContext.Clients
+                            .Client(connectionId)
+                            .SendAsync("forceLogout");
+                    }
+
+                    await _logger.WriteLogAsync(
+                        "INFO",
+                        $"მომხმარებლის {user.id} გაუქმდა {revokedCount} სესია",
+                        "editUser"
+                    );
+                }
+
+
+
+
+
+                // ძველი სურათის წაშლა მხოლოდ MongoDB-ის
+                // წარმატებული განახლების შემდეგ
+                if (newFilePath != null &&
+                    !string.IsNullOrEmpty(oldImageUrl) &&
+                    oldImageUrl != currentUser.imgUrl)
+                {
+                    try
+                    {
+                        _fileService.DeleteFile(oldImageUrl);
+                    }
+                    catch (Exception fileEx)
+                    {
+                        // ძველი ფაილის წაშლის შეცდომამ
+                        // მომხმარებლის განახლება არ უნდა გააუქმოს
+                        await _logger.WriteLogAsync(
+                            "WARNING",
+                            $"ძველი სურათი ვერ წაიშალა: {fileEx.Message}",
+                            "editUser"
+                        );
+                    }
+                }
+
+                await _logger.WriteLogAsync(
+                    "SUCCESS",
+                    $"User {user.id} წარმატებით განახლდა",
+                    "editUser"
+                );
+
+                return Ok("User განახლდა წარმატებით");
             }
-
-            // Update other fields
-            currentUser.fullname = user.fullname;
-            currentUser.userId = user.userId;
-            currentUser.dateOfBirth = user.dateOfBirth;
-            currentUser.phone = user.phone;
-            currentUser.email = user.email;
-            currentUser.username = user.username;
-            if(currentUser.status == "არა აქტიური" && user.status == "აქტიური")
+            catch (Exception ex)
             {
-            currentUser.status = user.status;
-                currentUser.isAdminBloked = false;
+                // თუ ახალი ფაილი შეიქმნა, მაგრამ
+                // MongoDB-ის განახლება ვერ დასრულდა,
+                // ვშლით ახალ ფაილს
+                if (newFilePath != null)
+                {
+                    try
+                    {
+                        if (System.IO.File.Exists(newFilePath))
+                        {
+                            System.IO.File.Delete(newFilePath);
+                        }
+                    }
+                    catch (Exception cleanupEx)
+                    {
+                        await _logger.WriteLogAsync(
+                            "WARNING",
+                            $"ახალი ფაილის გასუფთავება ვერ მოხერხდა: {cleanupEx.Message}",
+                            "editUser"
+                        );
+                    }
+                }
+
+                await _logger.WriteLogAsync(
+                    "ERROR",
+                    $"EditUser Exception: {ex.Message}",
+                    "editUser"
+                );
+
+                return StatusCode(500, "მომხმარებლის განახლების პრობლემა");
             }
-            else if(currentUser.status == "აქტიური" && user.status == "არა აქტიური")
-            {
-                currentUser.isAdminBloked = true;
-                currentUser.status = user.status;
-            }else if(currentUser.status == "აქტიური" && user.status == "აქტიური")
-            {
-                currentUser.isAdminBloked = false;
-                currentUser.status = user.status;
-            }
-            else if(currentUser.status == "არა აქტიური" && user.status == "არა აქტიური")
-            {
-                currentUser.isAdminBloked = true;
-                currentUser.status = user.status;
-            }
-
-            if (!string.IsNullOrEmpty(user.passwordHash))
-                currentUser.passwordHash = BCrypt.Net.BCrypt.HashPassword(user.passwordHash);
-
-
-            await _repository.UpdateAsync(user.id, currentUser);
-
-            await _logger.WriteLogAsync("SUCCESS", $"User {user.id} წარმატებით განახლდა", "editUser");
-            return Ok("User განახლდა წარმატებით");
         }
-
 
 
         [HttpGet("getUserById/{id}")]
         public async Task<IActionResult> GetUserById(string id)
         {
             await _logger.WriteLogAsync("INFO", $" მოთხოვნა დაიწყო", "getUserById");
+
+            var (userId, permissionResult) = await CheckAdminPermission();
+
+            if (permissionResult != null)
+            {
+                await _logger.WriteLogAsync(
+                    "WARNING",
+                    "მომხმარებელს არ აქვს შესაბამისი უფლება",
+                    "getUserById"
+                );
+
+                return permissionResult;
+            }
+
 
             if (string.IsNullOrEmpty(id))
             {
@@ -257,6 +349,7 @@ namespace ASP.MongoDb.API.Controllers
             }
 
             await _logger.WriteLogAsync("SUCCESS", $" წარმატებით მოიძებნა UserId: {id}", "getUserById");
+            newData.passwordHash = "";
             return Ok(newData);
         }
 
@@ -419,10 +512,13 @@ namespace ASP.MongoDb.API.Controllers
                 return permissionResult;
             }
 
-            if (string.IsNullOrEmpty(user.passwordHash))
-                user.passwordHash = BCrypt.Net.BCrypt.HashPassword("Sarancha1#");
-            else
-                user.passwordHash = BCrypt.Net.BCrypt.HashPassword(user.passwordHash);
+            if (string.IsNullOrWhiteSpace(user.passwordHash))
+            {
+                return BadRequest("პაროლის მითითება აუცილებელია");
+            }
+
+            user.passwordHash =
+                BCrypt.Net.BCrypt.HashPassword(user.passwordHash);
 
             if (user.file != null && user.file.Length > 0 && user.file.ContentType.StartsWith("image"))
             {

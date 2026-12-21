@@ -18,6 +18,7 @@ var builder = WebApplication.CreateBuilder(args);
 // ==================== Rate Limiting Configuration ====================
 builder.Services.AddRateLimiter(options =>
 {
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     // Global Rate Limit - 100 მოთხოვნა წუთში თითოეული იუზერისთვის/IP-სთვის
     options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
     {

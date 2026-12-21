@@ -258,36 +258,20 @@ namespace ASP.MongoDb.API.Controllers
                     return BadRequest("მონაცემთა ბაზაში ვერ მოიძებნა მომხმარებელი");
                 }
 
-             
 
                 if (overtaskRequest.result == "მოვიგეთ")
                 {
-                    var ratingString = lawyerUser.rating; // "5.0
-
-                    // გადააქციე double‑ად
-                    if (ratingString != "5.0")
-                    {
-                        if (double.TryParse(ratingString, out double ratingValue))
-                        {
-                            ratingValue += 0.1;
-                            lawyerUser.rating = ratingValue.ToString("F1");
-                        }
-                    }
-
+                    lawyerUser.rating = CalculateRating(
+                        (lawyerUser.winTasks ?? 0) + 1,
+                        lawyerUser.loseTasks ?? 0
+                    );
                 }
-                else if(overtaskRequest.result == "წავაგეთ")
+                else if (overtaskRequest.result == "წავაგეთ")
                 {
-                    var ratingString = lawyerUser.rating; // "5.0
-
-                    if (double.TryParse(ratingString, out double ratingValue))
-                    {
-
-
-                        ratingValue -= 0.1;
-                        lawyerUser.rating = ratingValue.ToString("F1");
-
-                    }
-
+                    lawyerUser.rating = CalculateRating(
+                        lawyerUser.winTasks ?? 0,
+                        (lawyerUser.loseTasks ?? 0) + 1
+                    );
                 }
 
                 if (string.IsNullOrWhiteSpace(taskById.region))
@@ -406,57 +390,24 @@ namespace ASP.MongoDb.API.Controllers
 
 
                 if (taskById.statusIdentifier == "მოგებული")
-                    {
-                        var ratingString = lawyerUser.rating; // "5.0
-
-                    // გადააქციე double‑ად
-                    if (double.TryParse(
-ratingString,
-NumberStyles.Float,
-CultureInfo.InvariantCulture,
-out double ratingValue))
-                    {
-                        ratingValue = Math.Max(0.0, ratingValue - 0.1);
-
-                        lawyerUser.rating = ratingValue.ToString(
-                            "F1",
-                            CultureInfo.InvariantCulture
-                        );
-                    }
-
-
+                {
+                    lawyerUser.rating = CalculateRating(
+                        Math.Max(0, (lawyerUser.winTasks ?? 0) - 1),
+                        lawyerUser.loseTasks ?? 0
+                    );
                 }
-                    else 
-
-                    {
-                        var ratingString = lawyerUser.rating;
-
-                        // გადააქციე double‑ად
-                        
-
-                            if (double.TryParse(ratingString, out double ratingValue))
-                            {
-
-
-                                ratingValue += 0.1;
-                                if(ratingValue > 5.0)
-                            {
-                                ratingValue = 5.0;
-                            }
-
-                        // ისევ string‑ად, ორი ათწილადი
-                        lawyerUser.rating = ratingValue.ToString("F1");
-                    }
+                else if (taskById.statusIdentifier == "წაგებული")
+                {
+                    lawyerUser.rating = CalculateRating(
+                        lawyerUser.winTasks ?? 0,
+                        Math.Max(0, (lawyerUser.loseTasks ?? 0) - 1)
+                    );
+                }
 
 
 
-                      
-                    }
 
-
-                  
-
-                    await _taskTransactionsService.RecoverTaskWithTransactionAsync(taskById, lawyerUser, taskById.region);
+                await _taskTransactionsService.RecoverTaskWithTransactionAsync(taskById, lawyerUser, taskById.region);
              
 
                 await _logger.WriteLogAsync("SUCCESS", $"Task {taskId} წარმატებით აღდგა იუზერის {userId} მიერ", "recoverTask");
@@ -642,121 +593,91 @@ out double ratingValue))
         }
 
 
-        [RequestSizeLimit(2L * 1024 * 1024 * 1024)]  // 2 GB
+        [RequestSizeLimit(2L * 1024 * 1024 * 1024)]
         [HttpPost("upload")]
-        public async Task<IActionResult> UploadFile([FromForm] IFormFile file, [FromForm] string id)
+        public async Task<IActionResult> UploadFile(
+    [FromForm] IFormFile file,
+    [FromForm] string id)
         {
-            await _logger.WriteLogAsync("INFO", "ფაილის ატვირთვის მოთხოვნა დაიწყო", "upload");
+            await _logger.WriteLogAsync(
+                "INFO",
+                "ფაილის ატვირთვის მოთხოვნა დაიწყო",
+                "upload"
+            );
 
-            // User Info
+            // 1. მომხმარებლის შემოწმება
             var userId = await getUserIdViaSessionToken();
+
             if (string.IsNullOrEmpty(userId))
                 return Unauthorized("მომხმარებლის იდენტიფიკაცია ვერ მოხერხდა.");
 
             var userInfo = await _userRepository.GetByIdAsync(userId);
+
             if (userInfo == null)
                 return Unauthorized("მომხმარებელი ვერ მოიძებნა.");
 
-
-
+            // 2. ფაილის ვალიდაცია
             if (file == null || file.Length == 0 || string.IsNullOrEmpty(id))
             {
-                await _logger.WriteLogAsync("ERROR", "არასწორი Request: file ან id ცარიელია", "upload");
+                await _logger.WriteLogAsync(
+                    "ERROR",
+                    "არასწორი Request: file ან id ცარიელია",
+                    "upload"
+                );
+
                 return BadRequest("ფაილი ან ID არასწორია.");
             }
 
-            // დამატებითი უსაფრთხოების შემოწმება
             if (file.Length > 2L * 1024 * 1024 * 1024)
                 return BadRequest("ფაილი ძალიან დიდია (მაქს. 2 GB).");
 
+            // 3. საქმის მოძებნა
             var currentTask = await _tasksRepository.GetByIdAsync(id);
+
             if (currentTask == null)
             {
-                await _logger.WriteLogAsync("ERROR", $"Task ვერ მოიძებნა. ID: {id}", "upload");
+                await _logger.WriteLogAsync(
+                    "ERROR",
+                    $"Task ვერ მოიძებნა. ID: {id}",
+                    "upload"
+                );
+
                 return BadRequest("საქმე ვერ მოიძებნა.");
             }
 
-            // ფაილის ტიპის განსაზღვრა
-            string subFolder = file.ContentType.StartsWith("image") ? "image" :
-                               file.ContentType.StartsWith("video") ? "video" :
-                               file.ContentType.Contains("word") ? "word" :
-                               file.ContentType == "application/pdf" ? "pdf" : "others";
+            // 4. ფაილის ტიპის განსაზღვრა
+            string subFolder =
+                file.ContentType.StartsWith("image") ? "image" :
+                file.ContentType.StartsWith("video") ? "video" :
+                file.ContentType.Contains("word") ? "word" :
+                file.ContentType == "application/pdf" ? "pdf" :
+                "others";
 
             var targetFolder = _fileService.GetTargetFolder(subFolder);
-            var uniqueFileName = $"{Guid.NewGuid()}{Path.GetExtension(file.FileName).ToLower()}";
+
+            var uniqueFileName =
+                $"{Guid.NewGuid()}{Path.GetExtension(file.FileName).ToLower()}";
+
             var filePath = Path.Combine(targetFolder, uniqueFileName);
 
+            // 5. ფაილის შენახვა
             try
             {
-                // უკეთესი გზა დიდი ფაილებისთვის
-                await using var stream = new FileStream(filePath, FileMode.Create, FileAccess.Write,
-                                                        FileShare.None, bufferSize: 128 * 1024,
-                                                        useAsync: true);
-
-                await file.CopyToAsync(stream);
-                await stream.FlushAsync();
+                await using (var stream = new FileStream(
+                    filePath,
+                    FileMode.CreateNew,
+                    FileAccess.Write,
+                    FileShare.None,
+                    bufferSize: 128 * 1024,
+                    useAsync: true))
+                {
+                    await file.CopyToAsync(stream);
+                    await stream.FlushAsync();
+                }
             }
             catch (Exception ex)
             {
-                await _logger.WriteLogAsync("ERROR", $"ფაილის შენახვის შეცდომა: {ex.Message}", "upload");
-                return StatusCode(500, "ფაილის შენახვისას შეცდომა მოხდა.");
-            }
-
-            // ზომის გამოთვლა
-            string size = file.Length switch
-            {
-                >= 1024 * 1024 * 1024 => $"{Math.Round(file.Length / (1024.0 * 1024 * 1024), 2)} GB",
-                >= 1024 * 1024 => $"{Math.Round(file.Length / (1024.0 * 1024), 2)} MB",
-                _ => $"{Math.Round(file.Length / 1024.0, 2)} KB"
-            };
-
-            var georgiaTime = GetGeorgiaTime();
-
-            var georgiaDateString = georgiaTime.ToString(
-                "dd MMMM yyyy",
-                CultureInfo.GetCultureInfo("ka-GE")
-            );
-
-            
-
-            var attachmentData = new TaskAttachedData
-            {
-                timeSpan = DateTime.UtcNow,
-                type = subFolder == "video" ? "ვიდეო" : subFolder == "image" ? "სურათი" : "დოკუმენტი",
-                url = Path.Combine(subFolder, uniqueFileName).Replace("\\", "/"),
-                name = file.FileName,
-                identifyType = subFolder,
-                size = size,
-                date = georgiaDateString,
-                iconColor = subFolder == "video" ? "bg-purple-100 text-purple-600" :
-                            subFolder == "image" ? "bg-teal-100 text-teal-600" : "bg-yellow-100 text-yellow-600"
-            };
-
-            currentTask.taskAttachedData ??= new List<TaskAttachedData>();
-            currentTask.taskAttachedData.Add(attachmentData);
-
-            
-            // Logs
-            currentTask.dataLogs ??= new List<Tasks.TaskLogEntry>();
-            currentTask.dataLogs.Add(new Tasks.TaskLogEntry
-            {
-                level = userInfo.level,
-                timestamp = georgiaTime.ToString("M/d/yyyy, h:mm:ss tt"),
-                addedByName = userInfo.fullname,
-                addedById = userInfo.id,
-                description = "დოკუმენტის ან ფოტო/ვიდეო-ს ატვირთვა",
-                receiverName = "",
-                receiverId = "",
-                comment = $"{userInfo.fullname}-მა ატვირთა {file.FileName}",
-                imgUrl = userInfo.imgUrl
-            });
-
-            try
-            {
-                await _tasksRepository.UpdateAsync(id, currentTask);
-            }
-            catch (Exception ex)
-            {
+                // PARTIAL UPLOAD CLEANUP
                 try
                 {
                     if (System.IO.File.Exists(filePath))
@@ -766,26 +687,181 @@ out double ratingValue))
 
                     await _logger.WriteLogAsync(
                         "ERROR",
-                        $"MongoDB Update ჩავარდა. ატვირთული ფაილი წაიშალა: {filePath}. შეცდომა: {ex.Message}",
+                        $"ფაილის ატვირთვა შეწყდა. ნაწილობრივი ფაილი წაიშალა: {filePath}. შეცდომა: {ex.Message}",
                         "upload"
                     );
                 }
-                catch (Exception rollbackEx)
+                catch (Exception cleanupEx)
                 {
                     await _logger.WriteLogAsync(
                         "ERROR",
-                        $"Rollback ვერ შესრულდა. ფაილი: {filePath}. შეცდომა: {rollbackEx.Message}",
+                        $"Partial Upload Cleanup ვერ შესრულდა. ფაილი: {filePath}. შეცდომა: {cleanupEx.Message}",
                         "upload"
                     );
                 }
 
                 return StatusCode(
                     500,
-                    "ფაილის მონაცემების შენახვა ვერ მოხერხდა"
+                    "ფაილის ატვირთვა ვერ მოხერხდა"
                 );
             }
 
-            await _logger.WriteLogAsync("SUCCESS", $"Task {id}-ში წარმატებით აიტვირთა ფაილი: {file.FileName} | User: {userId}", "upload");
+            // 6. ფაილის ზომის გამოთვლა
+            string size = file.Length switch
+            {
+                >= 1024 * 1024 * 1024 =>
+                    $"{Math.Round(file.Length / (1024.0 * 1024 * 1024), 2)} GB",
+
+                >= 1024 * 1024 =>
+                    $"{Math.Round(file.Length / (1024.0 * 1024), 2)} MB",
+
+                _ =>
+                    $"{Math.Round(file.Length / 1024.0, 2)} KB"
+            };
+
+            // 7. საქართველოს დრო
+            var georgiaTime = GetGeorgiaTime();
+
+            var georgiaDateString = georgiaTime.ToString(
+                "dd MMMM yyyy",
+                CultureInfo.GetCultureInfo("ka-GE")
+            );
+
+            // 8. Attachment
+            var attachmentData = new TaskAttachedData
+            {
+                timeSpan = DateTime.UtcNow,
+
+                type = subFolder == "video" ? "ვიდეო" :
+                       subFolder == "image" ? "სურათი" :
+                       "დოკუმენტი",
+
+                url = Path.Combine(subFolder, uniqueFileName)
+                    .Replace("\\", "/"),
+
+                name = file.FileName,
+                identifyType = subFolder,
+                size = size,
+                date = georgiaDateString,
+
+                iconColor = subFolder == "video"
+                    ? "bg-purple-100 text-purple-600"
+                    : subFolder == "image"
+                        ? "bg-teal-100 text-teal-600"
+                        : "bg-yellow-100 text-yellow-600"
+            };
+
+            currentTask.taskAttachedData ??= new List<TaskAttachedData>();
+
+            currentTask.taskAttachedData.Add(attachmentData);
+
+            // 9. Logs
+            currentTask.dataLogs ??= new List<Tasks.TaskLogEntry>();
+
+            currentTask.dataLogs.Add(new Tasks.TaskLogEntry
+            {
+                level = userInfo.level,
+                timestamp = georgiaTime.ToString("M/d/yyyy, h:mm:ss tt"),
+                addedByName = userInfo.fullname,
+                addedById = userInfo.id,
+
+                description = "დოკუმენტის ან ფოტო/ვიდეო-ს ატვირთვა",
+
+                receiverName = "",
+                receiverId = "",
+
+                comment = $"{userInfo.fullname}-მა ატვირთა {file.FileName}",
+
+                imgUrl = userInfo.imgUrl
+            });
+
+            // 10. MongoDB Update + Rollback
+            try
+            {
+                await _tasksRepository.UpdateAsync(id, currentTask);
+            }
+            catch (Exception ex)
+            {
+                await _logger.WriteLogAsync(
+                    "ERROR",
+                    $"MongoDB Update შეცდომა: {ex.Message}",
+                    "upload"
+                );
+
+                // შევამოწმოთ, რეალურად შეინახა თუ არა MongoDB-მ Attachment
+                bool attachmentSaved = false;
+                bool verificationSucceeded = false;
+
+                try
+                {
+                    var updatedTask = await _tasksRepository.GetByIdAsync(id);
+
+                    if (updatedTask != null)
+                    {
+                        verificationSucceeded = true;
+
+                        attachmentSaved =
+                            updatedTask.taskAttachedData?.Any(
+                                a => a.url == attachmentData.url
+                            ) == true;
+                    }
+                }
+                catch (Exception verificationEx)
+                {
+                    await _logger.WriteLogAsync(
+                        "ERROR",
+                        $"MongoDB Verification ვერ შესრულდა: {verificationEx.Message}",
+                        "upload"
+                    );
+                }
+
+                // ფაილს ვშლით მხოლოდ მაშინ,
+                // როცა დადასტურდა, რომ Attachment MongoDB-ში არ არის
+                if (verificationSucceeded && !attachmentSaved)
+                {
+                    try
+                    {
+                        if (System.IO.File.Exists(filePath))
+                        {
+                            System.IO.File.Delete(filePath);
+                        }
+
+                        await _logger.WriteLogAsync(
+                            "ERROR",
+                            $"Rollback შესრულდა. ფაილი წაიშალა: {filePath}",
+                            "upload"
+                        );
+                    }
+                    catch (Exception rollbackEx)
+                    {
+                        await _logger.WriteLogAsync(
+                            "ERROR",
+                            $"Rollback ვერ შესრულდა. ფაილი: {filePath}. შეცდომა: {rollbackEx.Message}",
+                            "upload"
+                        );
+                    }
+                }
+                else if (!verificationSucceeded)
+                {
+                    await _logger.WriteLogAsync(
+                        "ERROR",
+                        $"MongoDB-ის მდგომარეობა ვერ გადამოწმდა. ფაილი შენარჩუნებულია: {filePath}",
+                        "upload"
+                    );
+                }
+
+                return StatusCode(
+                    500,
+                    "ფაილის მონაცემების შენახვისას მოხდა შეცდომა"
+                );
+            }
+
+            // 11. წარმატებული პასუხი
+            await _logger.WriteLogAsync(
+                "SUCCESS",
+                $"Task {id}-ში წარმატებით აიტვირთა ფაილი: {file.FileName} | User: {userId}",
+                "upload"
+            );
 
             return Ok(new
             {
@@ -1189,6 +1265,18 @@ out double ratingValue))
             return TimeZoneInfo.ConvertTimeFromUtc(
                 DateTime.UtcNow,
                 GeorgiaTimeZone
+            );
+        }
+
+        private static string CalculateRating(int wins, int losses)
+        {
+            double rating = 5.0 + (wins - losses) * 0.02;
+
+            rating = Math.Clamp(rating, 0.0, 5.0);
+
+            return rating.ToString(
+                "F2",
+                CultureInfo.InvariantCulture
             );
         }
 

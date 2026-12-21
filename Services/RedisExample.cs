@@ -128,25 +128,6 @@ namespace ASP.MongoDb.API.Services
 
         
 
-        public async Task CreateSessionAsync(string userId, string sessionId, TimeSpan? expiration = null)
-        {
-            if(string.IsNullOrEmpty(userId))
-                throw new ArgumentNullException(nameof(userId));
-
-            if (string.IsNullOrEmpty(sessionId))
-                throw new ArgumentNullException(nameof(sessionId));
-
-            var options = new DistributedCacheEntryOptions
-            {
-                SlidingExpiration = TimeSpan.FromMinutes(30),
-
-                AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(8)
-            };
-
-            await _cache.SetStringAsync(sessionId, userId, options);
-            Console.WriteLine($"Session created for user {userId} with session ID {sessionId}");
-
-        }
 
         public async Task<string?> GetUserIdBySessionToken(string sessionToken)
         {
@@ -577,7 +558,54 @@ namespace ASP.MongoDb.API.Services
 
             return (long)result == 1;
         }
+
+
+        public async Task<int> RevokeAllUserSessionsAsync(string userId)
+        {
+            if (string.IsNullOrWhiteSpace(userId))
+                throw new ArgumentException(
+                    "UserId აუცილებელია",
+                    nameof(userId)
+                );
+
+            var sessions = await GetAllSessionsAsync();
+
+            var userSessions = sessions
+                .Where(s => s.UserId == userId && s.IsActive)
+                .ToList();
+
+            int revokedCount = 0;
+
+            foreach (var session in userSessions)
+            {
+                if (string.IsNullOrEmpty(session.SessionId))
+                    continue;
+
+                var revoked =
+                    await DeactivateSessionAsync(session.SessionId);
+
+                if (revoked)
+                    revokedCount++;
+            }
+
+            return revokedCount;
+        }
+        public async Task<List<string>> GetUserConnectionIdsAsync(string userId)
+        {
+            var sessions = await GetAllSessionsAsync();
+
+            return sessions
+                .Where(s =>
+                    s.UserId == userId &&
+                    s.IsActive &&
+                    !string.IsNullOrEmpty(s.ConnectionId))
+                .Select(s => s.ConnectionId!)
+                .Distinct()
+                .ToList();
+        }
+
     }
+
 
 
 
