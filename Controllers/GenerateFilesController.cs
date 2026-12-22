@@ -124,6 +124,7 @@ namespace ASP.MongoDb.API.Controllers
             return Ok(templateData);
         }
 
+        [EnableRateLimiting("AddNewTemplate")]
         [HttpPost("addNewTemplate")]
         public async Task<IActionResult> AddNewTemplate([FromBody] GenerateFiles? response)
         {
@@ -140,6 +141,7 @@ namespace ASP.MongoDb.API.Controllers
             return Ok("შაბლონი დაემატა წარმატებით");
         }
 
+        [EnableRateLimiting("UpdateTemplate")]
         [HttpPut("updateTemplate")]
         public async Task<IActionResult> UpdateTemplate([FromBody] GenerateFiles response)
         {
@@ -213,6 +215,7 @@ namespace ASP.MongoDb.API.Controllers
             }
         }
 
+        [EnableRateLimiting("GenerateFileLimit")]
         [HttpPost("generateWordFileNd")]
         public async Task<IActionResult> GenerateWordFileNd([FromBody] GenerateFilesNd? response)
         {

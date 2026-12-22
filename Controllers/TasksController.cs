@@ -6,6 +6,7 @@ using ASP.MongoDb.API.Services.TasksServices;
 using ASP.MongoDb.API.SignalIR;
 using DocumentFormat.OpenXml.Office2016.Excel;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.SignalR;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -592,7 +593,7 @@ namespace ASP.MongoDb.API.Controllers
             }
         }
 
-
+        [EnableRateLimiting("FileUploadLimit")]
         [RequestSizeLimit(2L * 1024 * 1024 * 1024)]
         [HttpPost("upload")]
         public async Task<IActionResult> UploadFile(
@@ -874,6 +875,7 @@ namespace ASP.MongoDb.API.Controllers
 
         /// ფაილის ჩამოტვირთვა შენახული URL-ის მიხედვით
         /// 
+        [EnableRateLimiting("DodwnloadLimit")]
         [HttpGet("download")]
         public async Task<IActionResult> DownloadFile([FromQuery] string url)
         {

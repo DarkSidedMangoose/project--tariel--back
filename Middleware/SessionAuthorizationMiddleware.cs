@@ -4,8 +4,10 @@ using Microsoft.Extensions.Caching.Distributed;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
+using System.Security.Claims;
 using static ASP.MongoDb.API.Controllers.TasksController;
 namespace ASP.MongoDb.API.Middleware;
+
 
 public class SessionAuthorizationMiddleware
 {
@@ -75,14 +77,31 @@ public class SessionAuthorizationMiddleware
         }
         var userId = session.UserId;
 
-        if (userId == null)
+        if (string.IsNullOrEmpty(userId))
         {
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            context.Response.StatusCode =
+                StatusCodes.Status401Unauthorized;
+
             await context.Response.WriteAsync("Unauthorized access.");
             return;
         }
 
+        // Redis-იდან გადამოწმებული UserId
+        var claims = new List<Claim>
+            {
+                new Claim(ClaimTypes.NameIdentifier, userId),
+                new Claim(ClaimTypes.Name, userId)
+            };
+
+        var identity = new ClaimsIdentity(
+            claims,
+            authenticationType: "RedisSession"
+        );
+
+        context.User = new ClaimsPrincipal(identity);
+
         await _next(context);
+
     }
 
 }

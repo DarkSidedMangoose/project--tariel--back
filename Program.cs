@@ -18,26 +18,251 @@ var builder = WebApplication.CreateBuilder(args);
 // ==================== Rate Limiting Configuration ====================
 builder.Services.AddRateLimiter(options =>
 {
-    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    // Global Rate Limit - 100 მოთხოვნა წუთში თითოეული იუზერისთვის/IP-სთვის
-    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
+    options.RejectionStatusCode =
+        StatusCodes.Status429TooManyRequests;
+
+    // ==============================
+    // GLOBAL API LIMIT
+    // ==============================
+
+    options.GlobalLimiter =
+        PartitionedRateLimiter.Create<HttpContext, string>(
+            context =>
+            {
+                var userId = context.User?.FindFirst(
+                    System.Security.Claims.ClaimTypes.NameIdentifier
+                )?.Value;
+
+                var ip = context.Connection.RemoteIpAddress?
+                    .ToString() ?? "unknown";
+
+                var partitionKey = !string.IsNullOrEmpty(userId)
+                    ? $"user:{userId}"
+                    : $"ip:{ip}";
+
+                return RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey,
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 120,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    }
+                );
+            }
+        );
+
+    // ==============================
+    // LOGIN
+    // ==============================
+
+    options.AddPolicy("LoginLimit", context =>
     {
-        var userId = httpContext.User?.Identity?.Name
-                     ?? httpContext.Connection.RemoteIpAddress?.ToString()
-                     ?? "anonymous";
+        var ip = context.Connection.RemoteIpAddress?
+            .ToString() ?? "unknown";
 
         return RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey: userId,
-            factory: _ => new FixedWindowRateLimiterOptions
+            $"login:{ip}",
+            _ => new FixedWindowRateLimiterOptions
             {
-                PermitLimit = 100,
+                PermitLimit = 5,
                 Window = TimeSpan.FromMinutes(1),
-                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
-                QueueLimit = 10
-            });
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }
+        );
     });
 
- 
+    // ==============================
+    // MFA VERIFY
+    // ==============================
+
+    options.AddPolicy("MfaVerifyLimit", context =>
+    {
+        var ip = context.Connection.RemoteIpAddress?
+            .ToString() ?? "unknown";
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            $"mfa-verify:{ip}",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(3),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }
+        );
+    });
+
+    // ==============================
+    // MFA RESEND
+    // ==============================
+
+    options.AddPolicy("MfaResendLimit", context =>
+    {
+        var ip = context.Connection.RemoteIpAddress?
+            .ToString() ?? "unknown";
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            $"mfa-resend:{ip}",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 3,
+                Window = TimeSpan.FromMinutes(5),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }
+        );
+    });
+
+    // ==============================
+    // FILE UPLOAD
+    // ==============================
+
+    options.AddPolicy("FileUploadLimit", context =>
+    {
+        var userId = context.User?.FindFirst(
+            System.Security.Claims.ClaimTypes.NameIdentifier
+        )?.Value;
+
+        var ip = context.Connection.RemoteIpAddress?
+            .ToString() ?? "unknown";
+
+        var key = !string.IsNullOrEmpty(userId)
+            ? $"upload:user:{userId}"
+            : $"upload:ip:{ip}";
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            key,
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }
+        );
+    });
+
+    // ==============================
+    // FILE DOWNLOAD
+    // ==============================
+
+    options.AddPolicy("DodwnloadLimit", context =>
+    {
+        var userId = context.User?.FindFirst(
+            System.Security.Claims.ClaimTypes.NameIdentifier
+        )?.Value;
+
+        var ip = context.Connection.RemoteIpAddress?
+            .ToString() ?? "unknown";
+
+        var key = !string.IsNullOrEmpty(userId)
+            ? $"upload:user:{userId}"
+            : $"upload:ip:{ip}";
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            key,
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }
+        );
+    });
+
+
+    // ==============================
+    // GenerateFile
+    // ==============================
+
+    options.AddPolicy("GenerateFileLimit", context =>
+    {
+        var userId = context.User?.FindFirst(
+            System.Security.Claims.ClaimTypes.NameIdentifier
+        )?.Value;
+
+        var ip = context.Connection.RemoteIpAddress?
+            .ToString() ?? "unknown";
+
+        var key = !string.IsNullOrEmpty(userId)
+            ? $"generateFile:user:{userId}"
+            : $"generateFile:ip:{ip}";
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            key,
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 3,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }
+        );
+    });
+
+    // ==============================
+    // AddNewTemplate
+    // ==============================
+
+    options.AddPolicy("AddNewTemplate", context =>
+    {
+        var userId = context.User?.FindFirst(
+            System.Security.Claims.ClaimTypes.NameIdentifier
+        )?.Value;
+
+        var ip = context.Connection.RemoteIpAddress?
+            .ToString() ?? "unknown";
+
+        var key = !string.IsNullOrEmpty(userId)
+            ? $"AddNewTemplate:user:{userId}"
+            : $"AddNewTemplate:ip:{ip}";
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            key,
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 3,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }
+        );
+    });
+
+    // ==============================
+    // UpdateTemplate
+    // ==============================
+
+    options.AddPolicy("UpdateTemplate", context =>
+    {
+        var userId = context.User?.FindFirst(
+            System.Security.Claims.ClaimTypes.NameIdentifier
+        )?.Value;
+
+        var ip = context.Connection.RemoteIpAddress?
+            .ToString() ?? "unknown";
+
+        var key = !string.IsNullOrEmpty(userId)
+            ? $"UpdateTemplate:user:{userId}"
+            : $"UpdateTemplate:ip:{ip}";
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            key,
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 3,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }
+        );
+    });
+
+
 });
 
 // ==================== Kestrel Configuration (დიდი ფაილებისთვის) ====================
@@ -141,14 +366,15 @@ builder.Logging.AddConsole();
 var app = builder.Build();
 
 // ==================== Middleware Pipeline ====================
+app.UseHttpsRedirection();
+app.UseRouting();
 app.UseCors("AllowFrontend");
 app.UseSession();
-app.UseHttpsRedirection();
 
-app.UseRateLimiter();                          // ← Rate Limiting
 
 app.UseMiddleware<SessionAuthorizationMiddleware>();
-app.UseMiddleware<LoggingMiddleware>();
+//app.UseMiddleware<LoggingMiddleware>();
+app.UseRateLimiter();                          // ← Rate Limiting
 
 // ==================== Endpoints ====================
 app.MapControllers();

@@ -15,6 +15,7 @@ using System.Net.Mail;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.RateLimiting;
 using static ASP.MongoDb.API.Controllers.TasksController;
 
 namespace ASP.MongoDb.API.Controllers
@@ -341,7 +342,7 @@ namespace ASP.MongoDb.API.Controllers
         }
 
 
-
+        [EnableRateLimiting("LoginLimit")]
         [HttpPost("login")]
 public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
                                        [FromServices] LoginAttemptService attemptService)
@@ -440,6 +441,8 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
             public string Email { get; set; }
         }
 
+
+        [EnableRateLimiting("MfaResendLimit")]
         [HttpPost("reset-mfa")]
         public async Task<IActionResult> ResetMfa(
       [FromBody] ResetMfaRequest request)
@@ -532,7 +535,7 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
         }
 
 
-
+        [EnableRateLimiting("MfaVerifyLimit")]
         [HttpPost("verify-mfa")]
         public async Task<IActionResult> VerifyMfa([FromBody] MfaRequest request)
         {
