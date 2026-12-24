@@ -715,7 +715,9 @@ namespace ASP.MongoDb.API.Controllers
             }
 
 
-            var update = await _tasksRepository.CheckIfTaskConnectedToUserAsCreator(userId, currentTask.id);
+
+
+            var update = await _tasksRepository.CheckIfTaskConnectedToUserAsCreator(currentTask.id, userId);
 
             if(!update)
             {

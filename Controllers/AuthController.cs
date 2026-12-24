@@ -654,7 +654,7 @@ public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
                 new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = expiration });
 
 
-            var CurrentDaySession = await _sessionRepository.GetAllAsync();
+            
 
             var cookieOptions = new CookieOptions
             {

@@ -57,6 +57,7 @@ public class CalendarController : ControllerBase
             arg.date.Value.Date,
             DateTimeKind.Utc
         );
+        arg.userWhoCreate = userId;
         await _calendarRepository.CreateAsync(arg);
         await _logger.WriteLogAsync("SUCCESS", $" ახალი ღონისძიება {arg.title} დაემატა წარმატებით  ", "addNew");
         return Ok("ახალი ღონისძიება დაემატა წარმატებით");
@@ -222,7 +223,7 @@ public class CalendarController : ControllerBase
             var checkIfUserHavePermissionToEdit = await _calendarRepository.DeleteCalendarEventAsync(eventId.eventId, userId);
             if (!checkIfUserHavePermissionToEdit)
             {
-                return NotFound("ღონისძიება ვერ მოიძებნა ან არ გაქვთ წაშლის უფლება");
+                return NotFound(" არ გაქვთ ღონისძიების წაშლის უფლება.");
             }
             await _logger.WriteLogAsync("SUCCESS", "Finished Succesfully", "removeEvent");
 
