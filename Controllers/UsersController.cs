@@ -11,9 +11,11 @@ using static ASP.MongoDb.API.Controllers.TasksController;
 
 namespace ASP.MongoDb.API.Controllers
 {
+    
     //[Authorize(Policy = "SuperAdminPolicy")]
     [Route("api/[controller]")]
     [ApiController]
+
     public class UsersController : ControllerBase
     {
         private readonly RedisExample _redisExample;
@@ -441,7 +443,10 @@ namespace ASP.MongoDb.API.Controllers
             return Ok(new { date = georgiaNow.ToString("yyyy-MM-dd HH:mm:ss"), response = result });
         }
 
+        
 
+
+        
 
 
         [HttpGet("getUserInfo")]

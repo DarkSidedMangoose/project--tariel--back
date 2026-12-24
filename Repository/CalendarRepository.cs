@@ -9,10 +9,14 @@ namespace ASP.MongoDb.API.Repository
     {
         Task<CalendarEvent?> GetNextEventAsync(DateTime referenceDate);
         Task<CalendarEvent?> GetPreviousEventAsync(DateTime referenceDate);
+        Task<bool> CheckIfUserHavePermissionToEdit(string id,string userId);
         Task<List<CalendarEvent>> GetEventsInRangeAsync(DateTime start, DateTime end);
+        
+        Task<bool> DeleteCalendarEventAsync (string id, string userId);
+
 
         // აქ არაფერს ვაბრუნებთ, უბრალოდ Task
-        Task UpdateAsyncCalendar(string id, CalendarEvent entity);
+        Task<bool> UpdateAsyncCalendar(string id, CalendarEvent entity, string userId);
     }
 
     public class CalendarRepository : Repository<CalendarEvent>, ICalendarRepository
@@ -48,11 +52,23 @@ namespace ASP.MongoDb.API.Repository
                 .FirstOrDefaultAsync();
         }
 
-        public async Task<List<CalendarEvent>> GetEventsInRangeAsync(DateTime start, DateTime end)
+        public async Task<bool> CheckIfUserHavePermissionToEdit(string id, string userId)
+        {
+
+            var filter = Builders<CalendarEvent>.Filter.And(
+                Builders<CalendarEvent>.Filter.Eq(e => e.id, id),
+                Builders<CalendarEvent>.Filter.Eq(e => e.userWhoCreate, userId));
+
+            return await _collection.Find(filter).AnyAsync();
+        }
+
+        public async Task<List<CalendarEvent>> GetEventsInRangeAsync(
+    DateTime start,
+    DateTime end)
         {
             var filter = Builders<CalendarEvent>.Filter.And(
                 Builders<CalendarEvent>.Filter.Gte(e => e.date, start),
-                Builders<CalendarEvent>.Filter.Lte(e => e.date, end)
+                Builders<CalendarEvent>.Filter.Lt(e => e.date, end)
             );
 
             return await _calendarCollection
@@ -60,11 +76,16 @@ namespace ASP.MongoDb.API.Repository
                 .SortBy(e => e.date)
                 .ToListAsync();
         }
-
         // მთავარი UpdateAsyncCalendar
-        public async Task UpdateAsyncCalendar(string id, CalendarEvent entity)
+        public async Task<bool> UpdateAsyncCalendar(
+     string id,
+     CalendarEvent entity,
+     string userId)
         {
-            var filter = Builders<CalendarEvent>.Filter.Eq(x => x.id, id);
+            var filter = Builders<CalendarEvent>.Filter.And(
+                Builders<CalendarEvent>.Filter.Eq(x => x.id, id),
+                Builders<CalendarEvent>.Filter.Eq(x => x.userWhoCreate, userId)
+            );
 
             var update = Builders<CalendarEvent>.Update
                 .Set(x => x.title, entity.title)
@@ -76,7 +97,24 @@ namespace ASP.MongoDb.API.Repository
                 .Set(x => x.duration, entity.duration)
                 .Set(x => x.startHour, entity.startHour);
 
-            await _calendarCollection.UpdateOneAsync(filter, update);
+            var result = await _calendarCollection.UpdateOneAsync(filter, update);
+
+            return result.MatchedCount > 0;
+        }
+
+        public async Task<bool> DeleteCalendarEventAsync(
+    string id,
+    string userId)
+        {
+            var filter = Builders<CalendarEvent>.Filter.And(
+                Builders<CalendarEvent>.Filter.Eq(x => x.id, id),
+                Builders<CalendarEvent>.Filter.Eq(x => x.userWhoCreate, userId)
+            );
+
+            var result = await _calendarCollection.DeleteOneAsync(filter);
+
+            return result.DeletedCount > 0;
         }
     }
+
 }

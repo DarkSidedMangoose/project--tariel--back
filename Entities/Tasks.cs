@@ -71,6 +71,7 @@ namespace ASP.MongoDb.API.Entities
 
     public class TaskAttachedData
     {
+        public List<string>? attachedUsers { get; set; }
         public DateTime timeSpan { get; set; }
         public string? identifyType { get; set; }
         public string? iconColor { get; set; }

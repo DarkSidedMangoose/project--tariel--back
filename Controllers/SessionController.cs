@@ -42,7 +42,14 @@ namespace ASP.MongoDb.API.Controllers
 
             
                 await _logger.WriteLogAsync("INFO", $"მოთხოვნა დაიწყო", "getSessions");
-            var (userId, permissionResult) = await CheckAdminPermission();
+            var (userId, permissionResult) =
+             await CheckAdminPermission();
+
+            if (permissionResult != null)
+            {
+                return permissionResult;
+            }
+
             try
             {
 
@@ -51,7 +58,6 @@ namespace ASP.MongoDb.API.Controllers
                 Console.WriteLine($"Sessions Count: {currentSessions.Count}");
 
                 var json = JsonSerializer.Serialize(currentSessions);
-                Console.WriteLine(json);
 
                 return Ok(currentSessions);
             }
@@ -111,24 +117,14 @@ namespace ASP.MongoDb.API.Controllers
 
                 if (!await _userRoles.HasRole(userId, "Admin"))
                 {
-                    var userWhoTakeAction = await _repository.GetByIdAsync(userId);
-                    if (userWhoTakeAction != null)
-                    {
-                        userWhoTakeAction.status = "არა აქტიური";
-                        await _repository.UpdateAsync(userId, userWhoTakeAction);
-                    }
-
-                    HttpContext.Session.Remove("session-token");
-                    Response.Cookies.Append("session-token", "", new CookieOptions
-                    {
-                        Expires = DateTime.UtcNow.AddDays(-1),
-                        HttpOnly = true,
-                        Secure = true,
-                        SameSite = SameSiteMode.Strict
-                    });
+                    await _logger.WriteLogAsync(
+                        "WARNING",
+                        $"UserId: {userId} სცადა Admin Endpoint-ზე წვდომა",
+                        "CheckAdminPermission"
+                    );
 
                     await _logger.WriteLogAsync("ERROR", $" მომხმარებელი {userId} სცადა ადმინის უფლების გარეშე მოქმედება და დაბლოკილია", "CheckAdminPermission");
-                    return (null, Unauthorized("წვდომა შეზღუდულია არ ხარ ადმინი მომხმარებელი დაბლოკილია"));
+                    return (null, Forbid());
                 }
 
                 await _logger.WriteLogAsync("SUCCESS", $" წარმატებით გაიარა UserId: {userId}", "CheckAdminPermission");

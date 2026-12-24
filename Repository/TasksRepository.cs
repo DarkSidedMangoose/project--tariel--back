@@ -1,6 +1,9 @@
 ﻿using ASP.MongoDb.API.Entities;
 using ASP.MongoDb.API.Settings;
+using DocumentFormat.OpenXml.Office2010.Excel;
+using DocumentFormat.OpenXml.Spreadsheet;
 using Microsoft.Extensions.Options;
+using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.Driver.Core.Connections;
 
@@ -13,7 +16,13 @@ namespace ASP.MongoDb.API.Repository
         Task CreateTaskAsync(IClientSessionHandle session, Tasks task);
         Task<bool> UpdateTaskStatusRecoverAsync(IClientSessionHandle session, string taskId);
         Task<bool> UpdateTaskStatusEndTaskAsync(IClientSessionHandle session, EndTaskDto task);
+        Task<bool> CheckIfTaskConnectedToUserAsCreator(string taskId, string userId);
+        Task<bool> CheckIfTaskConnectedToUser(string taskId, string userId,string url);
+        Task<bool> UpdateTaskAttachments(string taskId, string url, List<string> attachments);
+         Task<List<string>> GetTaskAttachedUsers(string taskId, string url);
 
+
+        
         Task<TaskFieldResult<List<Tasks.TaskLogEntry>>> GetTaskLogsAsync(string id);
 
         Task<TaskFieldResult<List<Tasks.TaskAttachedData>>> GetTaskAttachmentsAsync(string id);
@@ -63,6 +72,90 @@ namespace ASP.MongoDb.API.Repository
 
             return result.MatchedCount > 0;
 
+        }
+
+        public async Task<bool> UpdateTaskAttachments(
+     string taskId,
+     string url,
+     List<string> attachments)
+        {
+            var filter = Builders<Tasks>.Filter.And(
+                Builders<Tasks>.Filter.Eq(x => x.id, taskId),
+                Builders<Tasks>.Filter.Eq(x => x.status, true),
+                Builders<Tasks>.Filter.Eq("taskAttachedData.url", url)
+            );
+
+            var update = Builders<Tasks>.Update
+                .Set("taskAttachedData.$.attachedUsers", attachments);
+
+            var result = await _collection.UpdateOneAsync(
+                filter,
+                update
+            );
+
+            return result.MatchedCount > 0;
+        }
+
+        public async Task<List<string>?> GetTaskAttachedUsers(
+     string taskId,
+     string url)
+        {
+            var filter = Builders<Tasks>.Filter.And(
+                Builders<Tasks>.Filter.Eq(x => x.id, taskId),
+                Builders<Tasks>.Filter.Eq(x => x.status, true),
+                Builders<Tasks>.Filter.Eq("taskAttachedData.url", url)
+            );
+
+            var task = await _collection
+                .Find(filter)
+                .FirstOrDefaultAsync();
+
+            if (task == null)
+                return null;
+
+            var attachedData = task.taskAttachedData
+                .FirstOrDefault(x => x.url == url);
+
+            if (attachedData == null)
+                return null;
+
+            return attachedData.attachedUsers ?? new List<string>();
+        }
+
+        public async Task<bool> CheckIfTaskConnectedToUserAsCreator(string taskId, string userId)
+        {
+            var filter = Builders<Tasks>.Filter.And(
+                Builders<Tasks>.Filter.Eq(e => e.id, taskId),
+                Builders<Tasks>.Filter.Eq(e => e.lawyerId, userId)
+                );
+
+            return await _collection.Find(filter).AnyAsync();
+        }
+
+        public async Task<bool> CheckIfTaskConnectedToUser(
+      string taskId,
+      string userId,
+      string url)
+        {
+            var filter = Builders<Tasks>.Filter.And(
+                Builders<Tasks>.Filter.Eq(e => e.id, taskId),
+
+                Builders<Tasks>.Filter.Or(
+                    Builders<Tasks>.Filter.Eq(e => e.lawyerId, userId),
+
+                    Builders<Tasks>.Filter.ElemMatch(
+                        "taskAttachedData",
+                        Builders<Tasks.TaskAttachedData>.Filter.And(
+                            Builders<Tasks.TaskAttachedData>.Filter.Eq(x => x.url, url),
+                            Builders<Tasks.TaskAttachedData>.Filter.AnyEq(
+                                x => x.attachedUsers, userId
+                            )
+                        )
+                    )
+                )
+            );
+
+            return await _collection.Find(filter).AnyAsync();
         }
 
         public async Task<bool> UpdateTaskStatusEndTaskAsync(

@@ -18,6 +18,8 @@ namespace ASP.MongoDb.API.Entities
         [StringLength(100, MinimumLength = 3, ErrorMessage = "სათაური უნდა იყოს 3-100 სიმბოლო")]
         public string? title { get; set; }
 
+        public string? userWhoCreate { get; set; }
+
         [Required(ErrorMessage = "დრო აუცილებელია")]
         [RegularExpression(@"^\d{2}:\d{2}$", ErrorMessage = "დრო უნდა იყოს ფორმატში HH:MM")]
         public string? time { get; set; }

@@ -19,8 +19,20 @@ using System.Text;
 using System.Threading.Tasks;
 using static ASP.MongoDb.API.Entities.Tasks;
 
+
+
 namespace ASP.MongoDb.API.Controllers
+
 {
+
+    public class UpdateAttachmentsDto
+    {
+        public List<string> attachmentUsers { get; set; }
+        public string url { get; set; }
+        public string fileId { get; set; }
+    }
+
+
     [Route("api/[controller]")]
     [ApiController]
     public class TasksController : ControllerBase
@@ -186,10 +198,100 @@ namespace ASP.MongoDb.API.Controllers
                 await _logger.WriteLogAsync("ERROR", $"ფილტრაციის დროს მოხდა შეცდომა: {ex.Message}", "getFilteredData");
                 return StatusCode(500, "სერვერის შიდა პრობლემა");
             }
-           
+
         }
 
 
+        public class GetLawyersNameIdDto {
+            public string url { get; set; }
+            public string fileId { get; set; }
+        }
+
+
+        [HttpGet("getLawyersNameId")]
+        public async Task<IActionResult> GetLawyersNameId([FromQuery] GetLawyersNameIdDto response)
+        {
+            await _logger.WriteLogAsync("INFO", " მოთხოვნა დაიწყო", "getLawyers");
+
+            var userId = await getUserIdViaSessionToken();
+
+            if(userId == null)
+            {
+                return Unauthorized("authorization პრობლემა, მიმდინარეობს გადმისამართება");
+            }
+
+            var check = await _tasksRepository.CheckIfTaskConnectedToUserAsCreator(response.fileId, userId);
+
+            var users = await _userRepository.GetAllAsync();
+            if (users == null)
+            {
+                await _logger.WriteLogAsync("ERROR", " მოთხოვნის დროს მომხმარებლები ვერ მოიძებნა Mongo-დან", "getLawyers");
+                return BadRequest("users getting problem from mongo");
+            }
+
+            var attachedUsers = await _tasksRepository.GetTaskAttachedUsers(response.fileId, response.url);
+
+            if (attachedUsers == null)
+            {
+                return BadRequest("ვერ მოხდა დაკავშირებული მომხმარებლების წამოღება");
+            }
+
+
+            var result = users
+    .Where(u => u.id != userId)
+    .Select(u => new { userId = u.id, userName = u.fullname });
+
+            var MainResult = new
+            {
+                lawyers = result,
+                selected = attachedUsers
+            };
+            await _logger.WriteLogAsync("INFO", $" წარმატებით დაბრუნდა {result.Count()} ჩანაწერი", "getLawyers");
+            return Ok(MainResult);
+        }
+
+        [HttpPut("updateAttachments")]
+        public async Task<IActionResult> UpdateAttachments(
+    [FromBody] UpdateAttachmentsDto dto)
+        {
+
+            var userId = await getUserIdViaSessionToken();
+
+            if(userId == null)
+            {
+
+                return BadRequest("userId ვერ მოიძებნა");
+            }
+            var task = await _tasksRepository.GetByIdAsync(dto.fileId);
+
+            if(task == null || task.id == null)
+            {
+                return BadRequest("დავალება ბაზაში ვერ მოიძებნა");
+            } 
+            var check = await _tasksRepository.CheckIfTaskConnectedToUserAsCreator(task.id,  userId);
+
+            Console.WriteLine($"url, {dto.url}");
+            Console.WriteLine($"attachedUsers, {dto.attachmentUsers}");
+            Console.WriteLine($"taskId, {dto.fileId}");
+
+            if (!check)
+            {
+                return BadRequest("თქვენ არ გაქვთ უფლება");
+            }
+
+            var updateTaskAttachments = await _tasksRepository.UpdateTaskAttachments(task.id, dto.url, dto.attachmentUsers);
+
+            if(!updateTaskAttachments)
+            {
+                return BadRequest("მონაცემთა ბაზაში  მომხმარებლების დაკავშირება ვერ მოხერხდა");
+            }
+
+            return Ok("ყველაფერი განახლდა წარმატებით");
+
+
+
+
+        }
 
         /// საქმის დასრულება 
         [HttpPut("endTask")]
@@ -228,28 +330,11 @@ namespace ASP.MongoDb.API.Controllers
                     return Unauthorized($"დავალების დასრულების დროს ვერ მოიძებნა UserId სესიის ტოკენიდან");
                 }
 
-                if (userId != taskById.lawyerId)
+                var check = await _tasksRepository.CheckIfTaskConnectedToUserAsCreator(taskId, userId);
+
+                if(!check)
                 {
-
-                    var sessionToken = HttpContext.Request.Cookies["session-token"];
-                    if(string.IsNullOrEmpty(sessionToken))
-                    {
-                        await _logger.WriteLogAsync("ERROR", $"დავალების დასრულების დროს იუზერმა,რომლის id-Cookie-ში არც მოიძებნა {userId} სცადა სხვისი საქმის დასრულება (TaskId: {taskId})", "endTask");
-                        return Unauthorized("შენ არ ხარ ადმინი და არც სესიის ტოკენი მოიძებნა ნახუი სისტემიდან");
-                    }
-                    var hashedSessionToken = TokenHelper.HashedThings(sessionToken);
-                    await _redisExample.RemoveSessionAsync(hashedSessionToken);
-
-                    HttpContext.Session.Remove("session-token");
-                    Response.Cookies.Append("session-token", "", new CookieOptions
-                    {
-                        Expires = DateTime.UtcNow.AddDays(-1),
-                        HttpOnly = true,
-                        Secure = true,
-                        SameSite = SameSiteMode.Strict
-                    });
-                    await _logger.WriteLogAsync("ERROR", $"დავალების დასრულების დროს იუზერმა {userId} სცადა სხვისი საქმის დასრულება (TaskId: {taskId})", "endTask");
-                    return Unauthorized("შენ არ ხარ ადმინი");
+                    return BadRequest("მომხმარებელს არ აქვს მოცემული საქმის დასრულების უფლება");
                 }
 
                 var lawyerUser = await _userRepository.GetByIdAsync(taskById.lawyerId);
@@ -342,31 +427,14 @@ namespace ASP.MongoDb.API.Controllers
                     return Unauthorized("დავალების აღდგენის დროს ვერ მოიძებნა UserId სესიის ტოკენიდან");
                 }
 
-                if (userId != taskById.lawyerId)
+                var check = await _tasksRepository.CheckIfTaskConnectedToUserAsCreator(taskId, userId);
+
+                if (!check)
                 {
-
-                    var sessionToken = HttpContext.Request.Cookies["session-token"];
-                    if(sessionToken == null)
-                    {
-                        await _logger.WriteLogAsync("ERROR", $"სესიის ტოკენი არ მოიძებნა", "recoverTask");
-                        return Unauthorized("სესიის ტოკენი არ მოიძებნა");
-                    }
-                    var hashedSessionToken = TokenHelper.HashedThings(sessionToken);
-                    await _redisExample.RemoveSessionAsync(hashedSessionToken);
-
-                    HttpContext.Session.Remove("session-token");
-                    Response.Cookies.Append("session-token", "", new CookieOptions
-                    {
-                        Expires = DateTime.UtcNow.AddDays(-1),
-                        HttpOnly = true,
-                        Secure = true,
-                        SameSite = SameSiteMode.Strict
-                    });
-                    await _logger.WriteLogAsync("ERROR", $"დავალების აღდგენის დროს იუზერმა {userId} სცადა სხვისი საქმის აღდგენა (TaskId: {taskId})", "recoverTask");
-                    return Unauthorized("არა ავტორიზირებული მოთხოვნა ");
+                    return BadRequest("მომხმარებელს არ აქვს მოცემული საქმის აღდგენის უფლება");
                 }
 
-               
+
 
                 var lawyerUser = await _userRepository.GetByIdAsync(taskById.lawyerId);
                 if(lawyerUser == null)
@@ -504,7 +572,7 @@ namespace ASP.MongoDb.API.Controllers
                     addedById = user.id,
                     description = "საქმის დამატება ბაზაში",
                     receiverName = user.fullname,
-                    receiverId = user.id,
+                    receiverId = receiverUser.id,
                     comment = "საქმე დამატებულია",
                     imgUrl = user.imgUrl
                 }
@@ -635,7 +703,7 @@ namespace ASP.MongoDb.API.Controllers
             // 3. საქმის მოძებნა
             var currentTask = await _tasksRepository.GetByIdAsync(id);
 
-            if (currentTask == null)
+            if (currentTask == null || currentTask.id == null)
             {
                 await _logger.WriteLogAsync(
                     "ERROR",
@@ -646,8 +714,16 @@ namespace ASP.MongoDb.API.Controllers
                 return BadRequest("საქმე ვერ მოიძებნა.");
             }
 
-            // 4. ფაილის ტიპის განსაზღვრა
-            string subFolder =
+
+            var update = await _tasksRepository.CheckIfTaskConnectedToUserAsCreator(userId, currentTask.id);
+
+            if(!update)
+            {
+                return BadRequest("მონაცემთა ბაზაში საქმის დოკუმენტის ატვირთვა ვერ მოხერხდა");
+            }
+
+                // 4. ფაილის ტიპის განსაზღვრა
+                string subFolder =
                 file.ContentType.StartsWith("image") ? "image" :
                 file.ContentType.StartsWith("video") ? "video" :
                 file.ContentType.Contains("word") ? "word" :
@@ -731,6 +807,7 @@ namespace ASP.MongoDb.API.Controllers
             // 8. Attachment
             var attachmentData = new TaskAttachedData
             {
+                attachedUsers = [],
                 timeSpan = DateTime.UtcNow,
 
                 type = subFolder == "video" ? "ვიდეო" :
@@ -761,6 +838,7 @@ namespace ASP.MongoDb.API.Controllers
 
             currentTask.dataLogs.Add(new Tasks.TaskLogEntry
             {
+                
                 level = userInfo.level,
                 timestamp = georgiaTime.ToString("M/d/yyyy, h:mm:ss tt"),
                 addedByName = userInfo.fullname,
@@ -877,7 +955,7 @@ namespace ASP.MongoDb.API.Controllers
         /// 
         [EnableRateLimiting("DodwnloadLimit")]
         [HttpGet("download")]
-        public async Task<IActionResult> DownloadFile([FromQuery] string url)
+        public async Task<IActionResult> DownloadFile([FromQuery] string url, string taskId)
         {
             if (string.IsNullOrWhiteSpace(url))
                 return BadRequest("URL პარამეტრი აუცილებელია.");
@@ -891,6 +969,12 @@ namespace ASP.MongoDb.API.Controllers
             if (userInfo == null)
                 return Unauthorized("მომხმარებელი ვერ მოიძებნა.");
 
+            var checkTaskId = await _tasksRepository.CheckIfTaskConnectedToUser(taskId, userId, url);
+
+            if(!checkTaskId)
+            {
+                return BadRequest("ამ ფაილის გადმოწერის უფლება შეზღუდულია");
+            }
 
             var filePath = _fileService.GetFullFilePath(url);
 
@@ -958,6 +1042,8 @@ namespace ASP.MongoDb.API.Controllers
             }
 
 
+
+
             if (string.IsNullOrEmpty(taskId))
             {
                 await _logger.WriteLogAsync("ERROR", $"დოკუმენტის წაშლის დროს მიღებული taskId არის null ან ცარიელი", "removeDocumentFromTask");
@@ -965,6 +1051,16 @@ namespace ASP.MongoDb.API.Controllers
             }
 
             var task = await _tasksRepository.GetByIdAsync(taskId);
+
+
+
+            var updated = await _tasksRepository.CheckIfTaskConnectedToUserAsCreator(taskId, userId);
+
+            if(!updated)
+            {
+                return BadRequest("მონაცემთა ბაზაში დოკუმენტის წაშლა ვერ მოხდა");
+            }
+
             if (task == null)
             {
                 await _logger.WriteLogAsync("ERROR", $"დოკუმენტის წაშლის დროს ვერ მოიძებნა Task ID: {taskId}", "removeDocumentFromTask");

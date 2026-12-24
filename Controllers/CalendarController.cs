@@ -1,10 +1,12 @@
 ﻿using ASP.MongoDb.API.Entities;
 using ASP.MongoDb.API.Repository;
 using ASP.MongoDb.API.Services;
+using DocumentFormat.OpenXml.Spreadsheet;
 using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
+using static ASP.MongoDb.API.Controllers.TasksController;
 
 [Route("api/[controller]")]
 [ApiController]
@@ -12,11 +14,13 @@ public class CalendarController : ControllerBase
 {
     private readonly ICalendarRepository _calendarRepository;
     private readonly FileLogger _logger;
+    private readonly RedisExample _redisExample;
 
-    public CalendarController(ICalendarRepository calendarRepository, IConfiguration configuration)
+    public CalendarController(ICalendarRepository calendarRepository, IConfiguration configuration, RedisExample redisExample)
     {
         _calendarRepository = calendarRepository;
         _logger = new FileLogger(configuration, "CalendarAPI");
+        _redisExample = redisExample;
     }
 
     [HttpPost("addNew")]
@@ -24,15 +28,35 @@ public class CalendarController : ControllerBase
     {
         await _logger.WriteLogAsync("INFO", " მოთხოვნა დაიწყო", "addNew");
 
+        var sessionToken = HttpContext.Request.Cookies["session-token"];
+        if (string.IsNullOrEmpty(sessionToken))
+        {
+            return Unauthorized("ავტორიზაციის პრობლემა, გადამისამართება მთავარ გვერდზე.");
+        }
+        var hashedSessionToken = TokenHelper.HashedThings(sessionToken);
+        var userId = await _redisExample.GetUserIdBySessionToken(hashedSessionToken);
+        if (string.IsNullOrEmpty(userId))
+        {
+            return Unauthorized("ავტორიზაციის პრობლემა, გადამისამართება მთავარ გვერდზე.");
+        }
+
+
+
+
         if (arg == null)
         {
             await _logger.WriteLogAsync("ERROR", " მომხმარებლის მიერ მიღებული მონაცემები არის null", "addNew");
-            return BadRequest("მომხმარებლის მიერ მიღებული მონაცემები არის null");
+            return BadRequest("მომხმარებლისგან სწორად ვერ მივიღეთ ინფორმაციები");
+        }
+        if (!arg.date.HasValue)
+        {
+            return BadRequest("ღონისძიების თარიღი აუცილებელია");
         }
 
-        if (arg.date.HasValue)
-            arg.date = DateTime.SpecifyKind(arg.date.Value, DateTimeKind.Utc);
-
+        arg.date = DateTime.SpecifyKind(
+            arg.date.Value.Date,
+            DateTimeKind.Utc
+        );
         await _calendarRepository.CreateAsync(arg);
         await _logger.WriteLogAsync("SUCCESS", $" ახალი ღონისძიება {arg.title} დაემატა წარმატებით  ", "addNew");
         return Ok("ახალი ღონისძიება დაემატა წარმატებით");
@@ -81,29 +105,51 @@ public class CalendarController : ControllerBase
     }
 
     [HttpGet("getCurrentWeekEvents")]
-    public async Task<IActionResult> GetAllEvent([FromQuery] TakeWeeksDay datas)
+    public async Task<IActionResult> GetAllEvent([FromQuery] DateTime date)
     {
-        await _logger.WriteLogAsync("INFO", $"  მოთხოვნა დაიწყო ", "getCurrentWeekEvents");
+        await _logger.WriteLogAsync(
+            "INFO",
+            "მოთხოვნა დაიწყო",
+            "getCurrentWeekEvents"
+        );
 
-        var allData = await _calendarRepository.GetAllAsync();
-
-        var weekDates = new List<DateOnly>
+        try
         {
-            DateOnly.FromDateTime(datas.week1),
-            DateOnly.FromDateTime(datas.week2),
-            DateOnly.FromDateTime(datas.week3),
-            DateOnly.FromDateTime(datas.week4),
-            DateOnly.FromDateTime(datas.week5),
-            DateOnly.FromDateTime(datas.week6),
-            DateOnly.FromDateTime(datas.week7)
-        };
+            // მხოლოდ თარიღის ნაწილი
+            var startDate = DateTime.SpecifyKind(
+                date.Date.AddDays(-3),
+                DateTimeKind.Utc
+            );
 
-        var filteredEvents = allData
-            .Where(e => e.date.HasValue && weekDates.Contains(DateOnly.FromDateTime(e.date.Value)))
-            .ToList();
+            // 7 დღის შემდეგი 00:00
+            var endDate = startDate.AddDays(7);
 
-        await _logger.WriteLogAsync("SUCCESS", $" getCurrentWeekEvents დაბრუნდა {filteredEvents.Count} ჩანაწერი", "getCurrentWeekEvents");
-        return Ok(filteredEvents);
+            var events = await _calendarRepository.GetEventsInRangeAsync(
+                startDate,
+                endDate
+            );
+
+            await _logger.WriteLogAsync(
+                "SUCCESS",
+                $"getCurrentWeekEvents დაბრუნდა {events.Count} ჩანაწერი",
+                "getCurrentWeekEvents"
+            );
+
+            return Ok(events);
+        }
+        catch (Exception ex)
+        {
+            await _logger.WriteLogAsync(
+                "ERROR",
+                $"getCurrentWeekEvents შეცდომა: {ex.Message}",
+                "getCurrentWeekEvents"
+            );
+
+            return StatusCode(
+                500,
+                "ღონისძიებების მიღებისას მოხდა შეცდომა"
+            );
+        }
     }
 
     [HttpGet("getNextEvent")]
@@ -111,10 +157,14 @@ public class CalendarController : ControllerBase
     {
         await _logger.WriteLogAsync("INFO", " მოთხოვნა დაიწყო", "getNextEvent");
 
-        var georgiaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Georgian Standard Time");
-        var georgiaReference = TimeZoneInfo.ConvertTimeFromUtc(referenceDate, georgiaTimeZone);
+        var utcReference = DateTime.SpecifyKind(
+        referenceDate.Date,
+        DateTimeKind.Utc
+    );
 
-        var nextEvent = await _calendarRepository.GetNextEventAsync(georgiaReference);
+        var nextEvent = await _calendarRepository.GetNextEventAsync(
+            utcReference
+        );
 
         if (nextEvent == null)
         {
@@ -156,16 +206,35 @@ public class CalendarController : ControllerBase
 
         try
         {
-            Console.WriteLine(eventId);
-            await _calendarRepository.DeleteAsync(eventId.eventId);
+            var sessionToken = HttpContext.Request.Cookies["session-token"];
+            if (string.IsNullOrEmpty(sessionToken))
+            {
+                return Unauthorized("სესიის ტოკენი ამოიწურა");
+            }
+            var hashedSessionToken = TokenHelper.HashedThings(sessionToken);
+            var userId = await _redisExample.GetUserIdBySessionToken(hashedSessionToken);
+
+            if (string.IsNullOrEmpty(userId))
+            {
+                return Unauthorized("რედისიდან userId-ს სწორად ამოღება ვერ მოხერხდა");
+            }
+
+            var checkIfUserHavePermissionToEdit = await _calendarRepository.DeleteCalendarEventAsync(eventId.eventId, userId);
+            if (!checkIfUserHavePermissionToEdit)
+            {
+                return NotFound("ღონისძიება ვერ მოიძებნა ან არ გაქვთ წაშლის უფლება");
+            }
             await _logger.WriteLogAsync("SUCCESS", "Finished Succesfully", "removeEvent");
+
+            
+
 
             return Ok("ღონისძიება წარმატებით წაიშალა");
         }
         catch {
             await _logger.WriteLogAsync("ERROR", "Event Doesnt Remove", "removeEvent");
 
-           return BadRequest("There was Problem");
+           return BadRequest("ღონისძიების წაშლის დროს მოხდა შეცდომა");
         }
     }
 
@@ -181,9 +250,27 @@ public class CalendarController : ControllerBase
     {
         await _logger.WriteLogAsync("INFO", "UpdateAsync started", "updateEvent");
 
-        Console.WriteLine("=== Incoming UpdateEvent Request ===");
-        Console.WriteLine($"TaskId: {eventProps.taskId}");
-        Console.WriteLine($"Arg: {System.Text.Json.JsonSerializer.Serialize(eventProps.arg)}");
+        var sessionToken = HttpContext.Request.Cookies["session-token"];
+        if (string.IsNullOrEmpty(sessionToken))
+        {
+            return Unauthorized("სესიის ტოკენი ამოიწურა");
+        }
+        var hashedSessionToken = TokenHelper.HashedThings(sessionToken);
+        var userId = await _redisExample.GetUserIdBySessionToken(hashedSessionToken);
+
+        if (string.IsNullOrEmpty(userId))
+        {
+            return Unauthorized("რედისიდან userId-ს სწორად ამოღება ვერ მოხერხდა");
+        }
+
+        //var checkIfUserHavePermissionToEdit = await _calendarRepository.CheckIfUserHavePermissionToEdit(eventProps.taskId, userId);
+
+
+        //if(!checkIfUserHavePermissionToEdit)
+        //{
+        //    return BadRequest("მომხმარებელს არ აქვს წვდომა ამ ცვლილებაზე");
+        //}
+
 
         if (!ModelState.IsValid)
         {
@@ -203,8 +290,19 @@ public class CalendarController : ControllerBase
                 }
             }
 
+            
+
             // აქ გამოვიძახოთ ახალი მეთოდი
-            await _calendarRepository.UpdateAsyncCalendar(eventProps.taskId, eventProps.arg);
+            var updated = await _calendarRepository.UpdateAsyncCalendar(
+    eventProps.taskId,
+    eventProps.arg,
+    userId
+);
+
+            if (!updated)
+            {
+                return NotFound("ღონისძიება ვერ მოიძებნა ან არ გაქვთ რედაქტირების უფლება");
+            }
 
             await _logger.WriteLogAsync("SUCCESS", "Finished Successfully", "updateEvent");
             return Ok("ღონისძიება წარმატებით განახლდა");
@@ -224,11 +322,14 @@ public class CalendarController : ControllerBase
     {
         await _logger.WriteLogAsync("INFO", " მოთხოვნა დაიწყო", "getPreviousEvent");
 
-        var georgiaTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Georgian Standard Time");
-        var georgiaReference = TimeZoneInfo.ConvertTimeFromUtc(referenceDate, georgiaTimeZone);
+        var utcReference = DateTime.SpecifyKind(
+    referenceDate.Date,
+    DateTimeKind.Utc
+);
 
-        var prevEvent = await _calendarRepository.GetPreviousEventAsync(georgiaReference);
-
+        var prevEvent = await _calendarRepository.GetPreviousEventAsync(
+            utcReference
+        );
         if (prevEvent == null)
         {
             await _logger.WriteLogAsync("ERROR", " Cannot find previous Event", "getPreviousEvent");
@@ -292,15 +393,5 @@ public class CalendarController : ControllerBase
     }
 
 
-// Updated TakeWeeksDay to use DateTime for binding
-public class TakeWeeksDay
-    {
-        public DateTime week1 { get; set; }
-        public DateTime week2 { get; set; }
-        public DateTime week3 { get; set; }
-        public DateTime week4 { get; set; }
-        public DateTime week5 { get; set; }
-        public DateTime week6 { get; set; }
-        public DateTime week7 { get; set; }
-    }
+
 }
