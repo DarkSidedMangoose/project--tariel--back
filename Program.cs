@@ -346,8 +346,11 @@ builder.Services.AddHostedService<HeartbeatService>();
 builder.Services.AddScoped<TaskTransactionsService>();
 
 // ==================== Controllers & Other ====================
-builder.Services.AddControllers();
-
+builder.Services.AddControllersWithViews();
+builder.Services.AddAntiforgery(options =>
+{
+    options.HeaderName = "X-CSRF-TOKEN";
+});
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowFrontend", policy =>

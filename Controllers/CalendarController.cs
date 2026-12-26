@@ -24,6 +24,8 @@ public class CalendarController : ControllerBase
     }
 
     [HttpPost("addNew")]
+    [ValidateAntiForgeryToken]
+
     public async Task<IActionResult> AddNewEvent([FromBody] CalendarEvent arg)
     {
         await _logger.WriteLogAsync("INFO", " მოთხოვნა დაიწყო", "addNew");
@@ -201,6 +203,8 @@ public class CalendarController : ControllerBase
     }
 
     [HttpPost("removeEvent")]
+    [ValidateAntiForgeryToken]
+
     public async Task<IActionResult> RemoveEvent([FromBody] RemoveEventRequest eventId)
     {
         await _logger.WriteLogAsync("INFO", "RemoveAsync started", "removeEvent");
@@ -247,6 +251,8 @@ public class CalendarController : ControllerBase
 
 
     [HttpPost("updateEvent")]
+    [ValidateAntiForgeryToken]
+
     public async Task<IActionResult> UpdateEvent([FromBody] UpdateEventInterface eventProps)
     {
         await _logger.WriteLogAsync("INFO", "UpdateAsync started", "updateEvent");

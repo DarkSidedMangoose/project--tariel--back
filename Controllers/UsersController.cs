@@ -98,6 +98,8 @@ namespace ASP.MongoDb.API.Controllers
 
 
         [HttpPost("editUser")]
+        [ValidateAntiForgeryToken]
+
         public async Task<IActionResult> EditUserData([FromForm] Users user)
         {
             await _logger.WriteLogAsync("INFO", "მოთხოვნა დაიწყო", "editUser");
@@ -506,6 +508,7 @@ namespace ASP.MongoDb.API.Controllers
 
 
         [HttpPost("addUsers")]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> Create([FromForm] Users user)
         {
             await _logger.WriteLogAsync("INFO", " მოთხოვნა დაიწყო", "addUsers");
@@ -563,6 +566,8 @@ namespace ASP.MongoDb.API.Controllers
 
 
         [HttpDelete("DelUser{id}")]
+        [ValidateAntiForgeryToken]
+
         public async Task<IActionResult> Delete(string id)
         {
             await _logger.WriteLogAsync("INFO", " მოთხოვნა დაიწყო", "DelUser");

@@ -126,6 +126,8 @@ namespace ASP.MongoDb.API.Controllers
 
         [EnableRateLimiting("AddNewTemplate")]
         [HttpPost("addNewTemplate")]
+        [ValidateAntiForgeryToken]
+
         public async Task<IActionResult> AddNewTemplate([FromBody] GenerateFiles? response)
         {
             await _logger.WriteLogAsync("INFO", "ახალი შაბლონის დამატება დაიწყო", "addNewTemplate");
@@ -143,6 +145,8 @@ namespace ASP.MongoDb.API.Controllers
 
         [EnableRateLimiting("UpdateTemplate")]
         [HttpPut("updateTemplate")]
+        [ValidateAntiForgeryToken]
+
         public async Task<IActionResult> UpdateTemplate([FromBody] GenerateFiles response)
         {
             await _logger.WriteLogAsync("INFO", "შაბლონის განახლება დაიწყო", "updateTemplate");
@@ -165,6 +169,8 @@ namespace ASP.MongoDb.API.Controllers
         }
 
         [HttpDelete("deleteTemplate")]
+        [ValidateAntiForgeryToken]
+
         public async Task<IActionResult> DeleteTemplate([FromQuery] string id)
         {
             await _logger.WriteLogAsync("INFO", "შაბლონის წაშლა დაიწყო", "deleteTemplate");
@@ -184,6 +190,8 @@ namespace ASP.MongoDb.API.Controllers
 
 
         [HttpPut("makeTemplateAsFavoriteOrNot")]
+        [ValidateAntiForgeryToken]
+
         public async Task<IActionResult> MakeTemplateAsFavouriteOrNot(
             [FromBody] FavoriteProps response)
         {
@@ -217,6 +225,8 @@ namespace ASP.MongoDb.API.Controllers
 
         [EnableRateLimiting("GenerateFileLimit")]
         [HttpPost("generateWordFileNd")]
+        [ValidateAntiForgeryToken]
+
         public async Task<IActionResult> GenerateWordFileNd([FromBody] GenerateFilesNd? response)
         {
             if (response == null || string.IsNullOrEmpty(response.templateId))

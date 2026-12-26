@@ -45,6 +45,8 @@ namespace ASP.MongoDb.API.Controllers
             _redisExample = redisExample;
         }
         [HttpPost("eraseSessionToken")]
+        [ValidateAntiForgeryToken]
+
         public async Task<IActionResult> EraseSessionToken()
         {
             await _logger.WriteLogAsync("INFO", " მოთხოვნა დაიწყო", "eraseSessionToken");
@@ -97,6 +99,8 @@ namespace ASP.MongoDb.API.Controllers
         }
 
         [HttpPost("outUnauthorizedSession")]
+        [ValidateAntiForgeryToken]
+
         public async Task<IActionResult> OutUnauthorizedSession([FromBody] OutUnauthorizedSessions info)
         {
 
@@ -236,6 +240,8 @@ namespace ASP.MongoDb.API.Controllers
 
 
         [HttpPost("updateSessionToken")]
+        [ValidateAntiForgeryToken]
+
         public async Task<IActionResult> UpdateSessionToken([FromServices] IDistributedCache cache)
         {
             await _logger.WriteLogAsync("INFO", " მოთხოვნა დაიწყო", "updateSessionToken");
@@ -344,6 +350,7 @@ namespace ASP.MongoDb.API.Controllers
 
         [EnableRateLimiting("LoginLimit")]
         [HttpPost("login")]
+
 public async Task<IActionResult> Login([FromBody] LoginRequest loginRequest,
                                        [FromServices] LoginAttemptService attemptService)
 {

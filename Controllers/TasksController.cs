@@ -107,6 +107,7 @@ namespace ASP.MongoDb.API.Controllers
 
         /// აბრუნებს საქმეებს მოცემული ფილტრების მიხედვით (მომხმარებლის დონისა და სტატუსის გათვალისწინებით)
         [HttpPost("getFilteredData")]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> GetFilteredData([FromBody] GetFilteredDatas? filteredData)
         {
             await _logger.WriteLogAsync("INFO", $"მოთხოვნა დაიწყო", "getFilteredData");
@@ -251,6 +252,8 @@ namespace ASP.MongoDb.API.Controllers
         }
 
         [HttpPut("updateAttachments")]
+        [ValidateAntiForgeryToken]
+
         public async Task<IActionResult> UpdateAttachments(
     [FromBody] UpdateAttachmentsDto dto)
         {
@@ -295,6 +298,8 @@ namespace ASP.MongoDb.API.Controllers
 
         /// საქმის დასრულება 
         [HttpPut("endTask")]
+        [ValidateAntiForgeryToken]
+
         public async Task<IActionResult> EndTask([FromBody] OverTaskRequest? overtaskRequest)
         {
             await _logger.WriteLogAsync("INFO", $"მოთხოვნა დაიწყო", "endTask");
@@ -393,6 +398,8 @@ namespace ASP.MongoDb.API.Controllers
 
         /// საქმის აღდგენა
         [HttpPut("recoverTask")]
+        [ValidateAntiForgeryToken]
+
         public async Task<IActionResult> RecoverTask([FromBody] OverTaskRequest? overtaskRequest)
         {
             await _logger.WriteLogAsync("INFO", $"recoverTask მოთხოვნა დაიწყო", "recoverTask");
@@ -493,6 +500,8 @@ namespace ASP.MongoDb.API.Controllers
 
         /// ახალი დავალების შექმნა
         [HttpPost("addNewTask")]
+        [ValidateAntiForgeryToken]
+
         public async Task<IActionResult> AddNewTask([FromBody] AddTaskRequest? request)
         {
             await _logger.WriteLogAsync("INFO", $"მოთხოვნა დაიწყო", "addNewTask");
@@ -664,6 +673,8 @@ namespace ASP.MongoDb.API.Controllers
         [EnableRateLimiting("FileUploadLimit")]
         [RequestSizeLimit(2L * 1024 * 1024 * 1024)]
         [HttpPost("upload")]
+        [ValidateAntiForgeryToken]
+
         public async Task<IActionResult> UploadFile(
     [FromForm] IFormFile file,
     [FromForm] string id)
@@ -1025,6 +1036,8 @@ namespace ASP.MongoDb.API.Controllers
 
         /// კონკრეტული დოკუმენტის წაშლა დავალებიდან (ჯერ სერვერიდან, შემდეგ ბაზიდან)
         [HttpDelete("removeDocumentFromTask")]
+        [ValidateAntiForgeryToken]
+
         public async Task<IActionResult> RemoveSpecificDocumentFromTasks([FromQuery] string taskId, [FromQuery] int number, [FromQuery] string fileName)
         {
             await _logger.WriteLogAsync("INFO", "მოთხოვნა დაიწყო", "removeDocumentFromTask");
